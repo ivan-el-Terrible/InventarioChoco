@@ -142,7 +142,11 @@ class ConexionCompatible:
         return self._conexion.commit()
 
     def rollback(self):
-        return self._conexion.rollback()
+        # Tolerante: un rollback sin transaccion abierta no debe fallar.
+        try:
+            return self._conexion.rollback()
+        except Exception as error:
+            print('ROLLBACK (ignorado):', repr(error), flush=True)
 
     def close(self):
         return self._conexion.close()
@@ -285,7 +289,17 @@ class ConexionNube:
         self._llamar('commit')
 
     def rollback(self):
-        self._llamar('rollback')
+        """Aborta la transaccion en curso (tolerante a fallos).
+
+        Turso puede cerrar la transaccion por su cuenta si el canal quedo
+        inactivo ("no transaction is active"). Eso no debe tumbar la
+        respuesta de error que ya iba camino al cliente: se ignora y se
+        deja constancia en la consola.
+        """
+        try:
+            self._llamar('rollback')
+        except Exception as error:
+            print('ROLLBACK (ignorado):', repr(error), flush=True)
 
     def close(self):
         """No cierra: la conexion se reutiliza. Solo se recicla cuando ya

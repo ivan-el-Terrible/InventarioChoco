@@ -30,6 +30,11 @@ export default function ListaProductos({ usuario }) {
   const [productoSeleccionadoKardex, setProductoSeleccionadoKardex] = useState(null);
   const [productoEditar, setProductoEditar] = useState(null);
   const [nuevoPrecioVenta, setNuevoPrecioVenta] = useState('');
+  // Datos del catalogo editables en el modal: nombre, categoria y
+  // proveedor (el precio de venta sigue siendo de la tienda elegida).
+  const [formEditar, setFormEditar] = useState({
+    nombre: '', categoria: '', proveedor: '', telefono: ''
+  });
   const [guardandoPrecio, setGuardandoPrecio] = useState(false);
   const [errorPrecio, setErrorPrecio] = useState('');
   const [exportando, setExportando] = useState(false);
@@ -186,16 +191,44 @@ export default function ListaProductos({ usuario }) {
     await cargarProductos();
   };
 
-  const actualizarPrecioVenta = async () => {
+  // Guarda los cambios del modal: primero los datos del catalogo
+  // (nombre, categoria, proveedor) y luego el precio de venta de la
+  // tienda que se esta viendo.
+  const guardarCambiosProducto = async () => {
     if (!esAdmin || !productoEditar || guardandoPrecio) return;
     const precio = Number(nuevoPrecioVenta);
     if (nuevoPrecioVenta.trim() === '' || !Number.isFinite(precio) || precio < 0) {
       setErrorPrecio('Introduce un precio de venta válido.');
       return;
     }
+    if (!formEditar.nombre.trim()) {
+      setErrorPrecio('El nombre del producto es obligatorio.');
+      return;
+    }
     setGuardandoPrecio(true);
     setErrorPrecio('');
     try {
+      // 1) Datos del catálogo (valen para todas las tiendas).
+      const respuestaDatos = await fetch(
+        `/productos/${productoEditar.id}`,
+        {
+          method: 'PATCH',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            nombre: formEditar.nombre.trim(),
+            categoria: formEditar.categoria.trim() || null,
+            proveedor: formEditar.proveedor.trim() || null,
+            telefono_proveedor: formEditar.telefono.trim() || null
+          })
+        }
+      );
+      const resultadoDatos = await respuestaDatos.json();
+      if (!respuestaDatos.ok) {
+        throw new Error(resultadoDatos.error || 'No se pudieron guardar los datos del producto.');
+      }
+
+      // 2) Precio de venta (solo de la tienda elegida).
       const respuesta = await fetch(
         `/productos/${productoEditar.id}/precio-venta`,
         {
@@ -209,15 +242,16 @@ export default function ListaProductos({ usuario }) {
       if (!respuesta.ok) {
         throw new Error(resultado.error || 'No se pudo actualizar el precio de venta.');
       }
+
       const actualizado = await cargarProductos();
       if (!actualizado) {
-          setErrorPrecio('El precio se guardó, pero no se pudo actualizar la lista. Recarga la página.');
+        setErrorPrecio('Los cambios se guardaron, pero no se pudo actualizar la lista. Recarga la página.');
         return;
       }
       setProductoEditar(null);
       setNuevoPrecioVenta('');
     } catch (error) {
-      setErrorPrecio(error.message || 'Error al guardar el precio.');
+      setErrorPrecio(error.message || 'Error al guardar los cambios.');
     } finally {
       setGuardandoPrecio(false);
     }
@@ -790,11 +824,17 @@ export default function ListaProductos({ usuario }) {
                         </button>
                         <button
                           type="button"
-                          title="Editar precio de venta"
-                          aria-label={`Editar precio de venta de ${p.nombre}`}
+                          title="Editar producto (nombre, categoría, proveedor y precio)"
+                          aria-label={`Editar producto ${p.nombre}`}
                           onClick={() => {
                             setProductoEditar(p);
                             setNuevoPrecioVenta(String(p.precio));
+                            setFormEditar({
+                              nombre: p.nombre,
+                              categoria: p.categoria,
+                              proveedor: p.proveedor,
+                              telefono: p.telefonoProveedor
+                            });
                             setErrorPrecio('');
                           }}
                           className="rounded-lg p-1 text-amber-400 transition-colors hover:bg-slate-700"
@@ -919,51 +959,124 @@ export default function ListaProductos({ usuario }) {
         </div>
       )}
 
-      {/* Modal: editar precio */}
+      {/* Modal: editar producto (catálogo + precio de venta de la tienda) */}
       {esAdmin && productoEditar && (
         <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4">
           <div className="w-full max-w-md max-h-[90vh] overflow-y-auto rounded-2xl border border-slate-600 bg-[#25364B] p-6 shadow-2xl">
-            <h2 className="text-xl font-bold text-white mb-4">Editar precio de venta</h2>
+            <h2 className="text-xl font-bold text-white mb-4">Editar producto</h2>
             <p className="text-slate-200 mb-3">
-              Producto: <strong>{productoEditar.nombre}</strong>
+              ID {productoEditar.id} · Código: <strong>{productoEditar.codigo || '—'}</strong>
             </p>
-            <div className="bg-[#0F172A] p-3 rounded-lg mb-4 text-sm border border-slate-700">
+
+            {/* Datos de referencia (solo lectura) */}
+            <div className="bg-[#0F172A] p-3 rounded-lg mb-4 text-sm border border-slate-700 space-y-1">
+              <p className="text-slate-300">
+                Se vende por: <strong>{productoEditar.unidad || 'unidad'}</strong>
+                <span className="text-slate-500 text-xs"> (unidad, juego, par...)</span>
+              </p>
               <p className="text-slate-300">Último costo: ${(productoEditar.costo ?? 0).toFixed(2)}</p>
               <p className="text-emerald-400">
                 Costo promedio: ${(productoEditar.costoPromedio ?? 0).toFixed(2)}
               </p>
             </div>
-            <label htmlFor="nuevo-precio-venta" className="block text-sm text-slate-200 mb-2">
-              Nuevo precio de venta
-            </label>
-            <input
-              id="nuevo-precio-venta"
-              type="number"
-              min="0"
-              step="0.01"
-              value={nuevoPrecioVenta}
-              onChange={(e) => setNuevoPrecioVenta(e.target.value)}
-              className="w-full rounded-lg border border-slate-500 bg-[#0F172A] p-3 text-white mb-4"
-            />
-            {errorPrecio && <p className="text-rose-400 text-sm mb-3">{errorPrecio}</p>}
-            <div className="flex justify-end gap-3">
-              <button
-                type="button"
-                disabled={guardandoPrecio}
-                onClick={() => setProductoEditar(null)}
-                className="rounded-lg bg-slate-600 px-4 py-2 text-white disabled:opacity-50 hover:bg-slate-500"
-              >
-                Cancelar
-              </button>
-              <button
-                type="button"
-                disabled={guardandoPrecio}
-                onClick={actualizarPrecioVenta}
-                className="rounded-lg bg-blue-600 px-4 py-2 font-semibold text-white disabled:opacity-50 hover:bg-blue-500"
-              >
-                {guardandoPrecio ? 'Guardando...' : 'Guardar precio'}
-              </button>
-            </div>
+
+            <form
+              onSubmit={(e) => { e.preventDefault(); guardarCambiosProducto(); }}
+              className="space-y-3"
+            >
+              <div>
+                <label htmlFor="editar-nombre" className="mb-1 block text-sm text-slate-200">
+                  Nombre *
+                </label>
+                <input
+                  id="editar-nombre"
+                  type="text"
+                  required
+                  value={formEditar.nombre}
+                  onChange={(e) => setFormEditar({ ...formEditar, nombre: e.target.value })}
+                  className="w-full rounded-lg border border-slate-500 bg-[#0F172A] p-3 text-white"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="editar-categoria" className="mb-1 block text-sm text-slate-200">
+                  Categoría
+                </label>
+                <input
+                  id="editar-categoria"
+                  type="text"
+                  placeholder="Ej: Filtros, Frenos, Motor..."
+                  value={formEditar.categoria}
+                  onChange={(e) => setFormEditar({ ...formEditar, categoria: e.target.value })}
+                  className="w-full rounded-lg border border-slate-500 bg-[#0F172A] p-3 text-white"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="editar-proveedor" className="mb-1 block text-sm text-slate-200">
+                  Proveedor
+                </label>
+                <input
+                  id="editar-proveedor"
+                  type="text"
+                  value={formEditar.proveedor}
+                  onChange={(e) => setFormEditar({ ...formEditar, proveedor: e.target.value })}
+                  className="w-full rounded-lg border border-slate-500 bg-[#0F172A] p-3 text-white"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="editar-telefono" className="mb-1 block text-sm text-slate-200">
+                  Teléfono del proveedor
+                </label>
+                <input
+                  id="editar-telefono"
+                  type="text"
+                  value={formEditar.telefono}
+                  onChange={(e) => setFormEditar({ ...formEditar, telefono: e.target.value })}
+                  className="w-full rounded-lg border border-slate-500 bg-[#0F172A] p-3 text-white"
+                />
+              </div>
+
+              <div className="border-t border-slate-600 pt-3">
+                <label htmlFor="nuevo-precio-venta" className="block text-sm text-slate-200 mb-2">
+                  Precio de venta (tienda: {nombreTiendaActual()})
+                </label>
+                <input
+                  id="nuevo-precio-venta"
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={nuevoPrecioVenta}
+                  onChange={(e) => setNuevoPrecioVenta(e.target.value)}
+                  className="w-full rounded-lg border border-slate-500 bg-[#0F172A] p-3 text-white"
+                />
+                <p className="mt-1 text-xs text-slate-400">
+                  El precio cambia solo en la tienda que estás viendo; el nombre, la
+                  categoría y el proveedor valen para todas.
+                </p>
+              </div>
+
+              {errorPrecio && <p className="text-rose-400 text-sm">{errorPrecio}</p>}
+
+              <div className="flex justify-end gap-3 pt-1">
+                <button
+                  type="button"
+                  disabled={guardandoPrecio}
+                  onClick={() => setProductoEditar(null)}
+                  className="rounded-lg bg-slate-600 px-4 py-2 text-white disabled:opacity-50 hover:bg-slate-500"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={guardandoPrecio}
+                  className="rounded-lg bg-blue-600 px-4 py-2 font-semibold text-white disabled:opacity-50 hover:bg-blue-500"
+                >
+                  {guardandoPrecio ? 'Guardando...' : 'Guardar cambios'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

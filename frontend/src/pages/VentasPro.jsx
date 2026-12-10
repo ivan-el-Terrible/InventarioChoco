@@ -9,7 +9,10 @@ import {
   Banknote, 
   QrCode, 
   CheckCircle, 
-  Receipt 
+  Receipt,
+  Pencil,
+  Check,
+  X
 } from 'lucide-react';
 import useAutoRefetch from '../hooks/useAutoRefetch';
 
@@ -40,10 +43,17 @@ export default function VentasPro() {
       }));
       setProductos(lista);
       // Si el admin cambió un precio mientras el carrito está abierto,
-      // el carrito se actualiza solo con el precio vigente.
+      // el carrito se actualiza solo con el precio vigente. Un precio
+      // EDITADO por el vendedor se conserva, pero nunca puede quedar por
+      // debajo del nuevo precio de venta.
       setCarrito((anterior) => anterior.map((item) => {
         const actual = lista.find((p) => p.id === item.id);
-        return actual ? { ...item, precio: actual.precio, stock: actual.stock } : item;
+        if (!actual) return item;
+        const precioLista = actual.precio;
+        const precio = item.precioEditado && item.precio >= precioLista
+          ? item.precio
+          : precioLista;
+        return { ...item, stock: actual.stock, precioLista, precio };
       }));
       setError('');
     } catch (err) {
@@ -68,6 +78,11 @@ export default function VentasPro() {
   const [montoPagado, setMontoPagado] = useState('');
   const [ventaExitosa, setVentaExitosa] = useState(false);
   const [conFactura, setConFactura] = useState(true);
+  // Edicion del precio de un articulo del carrito: el vendedor puede
+  // subirlo por venta, nunca por debajo del precio de venta de lista.
+  const [editandoPrecioId, setEditandoPrecioId] = useState(null);
+  const [precioInput, setPrecioInput] = useState('');
+  const [errorPrecioEdicion, setErrorPrecioEdicion] = useState('');
 
   // Filtrar productos y ordenar: primero los que tienen MAS stock y al
   // final los que no tienen (agotados). Entre cantidades iguales se
@@ -100,7 +115,14 @@ export default function VentasPro() {
         item.id === producto.id ? { ...item, cantidad: item.cantidad + 1 } : item
       ));
     } else {
-      setCarrito([...carrito, { ...producto, cantidad: 1 }]);
+      // precioLista = precio oficial del catalogo; precio = el que se
+      // cobrara (inicialmente el de lista, editable por el vendedor).
+      setCarrito([...carrito, {
+        ...producto,
+        precioLista: producto.precio,
+        precioEditado: false,
+        cantidad: 1
+      }]);
     }
   };
 
@@ -123,6 +145,38 @@ export default function VentasPro() {
   // Eliminar producto del carrito
   const eliminarDelCarrito = (id) => {
     setCarrito(carrito.filter(item => item.id !== id));
+  };
+
+  // Edicion del precio de un articulo: se abre al hacer clic en el
+  // precio del carrito. Regla: nunca menor al precio de venta (lista).
+  const abrirEdicionPrecio = (item) => {
+    setErrorPrecioEdicion('');
+    setPrecioInput(String(item.precio));
+    setEditandoPrecioId(item.id);
+  };
+
+  const guardarPrecioItem = (item) => {
+    const precio = Number(precioInput);
+    if (precioInput.trim() === '' || !Number.isFinite(precio) || precio < 0) {
+      setErrorPrecioEdicion('Introduce un precio válido.');
+      return;
+    }
+    if (precio < item.precioLista) {
+      setErrorPrecioEdicion(
+        `No puede ser menor al precio de venta ($${item.precioLista.toFixed(2)}).`
+      );
+      return;
+    }
+    setCarrito(carrito.map((it) =>
+      it.id === item.id ? { ...it, precio, precioEditado: true } : it
+    ));
+    setEditandoPrecioId(null);
+    setErrorPrecioEdicion('');
+  };
+
+  const cancelarEdicionPrecio = () => {
+    setEditandoPrecioId(null);
+    setErrorPrecioEdicion('');
   };
 
   // Cálculos de venta
@@ -175,6 +229,9 @@ export default function VentasPro() {
           detalles: carrito.map((item) => ({
             id_producto: item.id,
             cantidad: item.cantidad,
+            // Precio al que se esta vendiendo (lista o negociado). El
+            // backend rechaza si es menor al precio de venta.
+            precio_venta: item.precio,
           })),
         }),
       });
@@ -207,6 +264,7 @@ export default function VentasPro() {
     setBusqueda('');
     setError('');
     setNombreCliente('Consumidor final');
+    cancelarEdicionPrecio();
     cargarProductos();
   };
 
@@ -345,9 +403,62 @@ export default function VentasPro() {
           ) : (
             carrito.map((item) => (
               <div key={item.id} className="pt-3 first:pt-0 flex justify-between items-center">
-                <div className="flex-1 pr-2">
+                <div className="flex-1 min-w-0 pr-2">
                   <h4 className="text-sm font-semibold text-slate-100 truncate">{item.nombre}</h4>
-                  <span className="text-xs text-slate-100">${item.precio.toFixed(2)} c/u</span>
+
+                  {editandoPrecioId === item.id ? (
+                    <form
+                      onSubmit={(e) => { e.preventDefault(); guardarPrecioItem(item); }}
+                      className="mt-1 flex flex-wrap items-center gap-1"
+                    >
+                      <input
+                        type="number"
+                        step="0.01"
+                        min={item.precioLista}
+                        value={precioInput}
+                        onChange={(e) => setPrecioInput(e.target.value)}
+                        autoFocus
+                        aria-label={`Precio de venta de ${item.nombre}`}
+                        title={`No puede ser menor al precio de venta ($${item.precioLista.toFixed(2)})`}
+                        className="w-24 rounded-md border border-blue-500 bg-slate-200 px-2 py-1 text-xs font-bold text-black outline-none focus:ring-2 focus:ring-blue-500"
+                      />
+                      <button
+                        type="submit"
+                        aria-label="Guardar precio"
+                        className="rounded-md bg-blue-600 p-1 text-white hover:bg-blue-500"
+                      >
+                        <Check size={13} />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={cancelarEdicionPrecio}
+                        aria-label="Cancelar edición de precio"
+                        className="rounded-md bg-slate-600 p-1 text-white hover:bg-slate-500"
+                      >
+                        <X size={13} />
+                      </button>
+                      {errorPrecioEdicion && (
+                        <p className="w-full text-[11px] font-semibold text-red-600">
+                          {errorPrecioEdicion}
+                        </p>
+                      )}
+                    </form>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => abrirEdicionPrecio(item)}
+                      title="Editar el precio de esta venta (no puede ser menor al precio de venta)"
+                      className="mt-0.5 inline-flex items-center gap-1 text-xs text-slate-100 underline decoration-dotted hover:text-blue-300"
+                    >
+                      <span>${item.precio.toFixed(2)} c/u</span>
+                      <Pencil size={11} />
+                      {item.precio > item.precioLista && (
+                        <span className="font-bold text-amber-300">
+                          (lista ${item.precioLista.toFixed(2)})
+                        </span>
+                      )}
+                    </button>
+                  )}
                 </div>
                 
                 {/* Controles de Cantidad */}

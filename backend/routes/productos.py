@@ -716,6 +716,75 @@ def actualizar_precio_venta(id_producto):
         db.close()
 
 
+# ==========================================
+# EDITAR LOS DATOS DEL CATALOGO (admin)
+# ==========================================
+
+@productos_bp.route("/productos/<int:id_producto>", methods=["PATCH"])
+@roles_permitidos("admin")
+def actualizar_producto(id_producto):
+    """Edita nombre, categoria, proveedor y telefono del producto.
+
+    Estos datos son del CATALOGO (tabla productos, compartidos por todas
+    las tiendas). El precio de venta NO va aqui: vive en inventario por
+    tienda y se cambia con PATCH /productos/<id>/precio-venta.
+    """
+    data = request.get_json(silent=True) or {}
+
+    db = get_db()
+    try:
+        producto = db.execute(
+            "SELECT id, nombre FROM productos WHERE id = ?", (id_producto,)
+        ).fetchone()
+        if producto is None:
+            return jsonify({"error": "Producto no encontrado"}), 404
+
+        # Solo se actualizan las columnas permitidas y que vinieron en el
+        # pedido (los nombres de columna salen de esta lista, nunca del
+        # usuario, y los valores van como parametros).
+        campos = {}
+
+        if "nombre" in data:
+            nombre = str(data.get("nombre") or "").strip()
+            if not nombre:
+                return jsonify({
+                    "error": "El nombre del producto es obligatorio"
+                }), 400
+            campos["nombre"] = nombre
+
+        if "categoria" in data:
+            campos["categoria"] = _texto(data.get("categoria"))
+
+        if "proveedor" in data:
+            campos["proveedor"] = _texto(data.get("proveedor"))
+
+        if "telefono_proveedor" in data:
+            campos["telefono_proveedor"] = _texto(
+                data.get("telefono_proveedor")
+            )
+
+        if not campos:
+            return jsonify({"error": "No hay datos para actualizar"}), 400
+
+        asignaciones = ", ".join(f"{columna} = ?" for columna in campos)
+        db.execute(
+            f"UPDATE productos SET {asignaciones} WHERE id = ?",
+            (*campos.values(), id_producto)
+        )
+        db.commit()
+
+        return jsonify({
+            "mensaje": "Producto actualizado correctamente",
+            "id_producto": id_producto,
+            "campos": sorted(campos)
+        }), 200
+    except Exception:
+        db.rollback()
+        return jsonify({"error": "No se pudo actualizar el producto"}), 500
+    finally:
+        db.close()
+
+
 def _precio_venta_referencia(db, id_producto, id_tienda):
     """Precio de venta de la tienda principal (o de otra tienda que ya lo tenga).
 

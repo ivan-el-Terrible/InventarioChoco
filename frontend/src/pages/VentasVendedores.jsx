@@ -25,6 +25,9 @@ export default function VentasVendedores() {
   const [resultado, setResultado] = useState(null);
   const [errorPurga, setErrorPurga] = useState('');
 
+  // Detalle de una venta: se abre al hacer clic en su fila de la tabla.
+  const [ventaDetalle, setVentaDetalle] = useState(null);
+
   const cargarDatos = async () => {
     try {
       const queryVentas = tiendaSeleccionada
@@ -230,6 +233,39 @@ export default function VentasVendedores() {
     }
   };
 
+  // Abre el detalle de la venta elegida: quien la vendio, que vendio, a
+  // que precio real se cobro cada unidad y a que costo.
+  const abrirDetalle = async (v) => {
+    setVentaDetalle({ venta: v, detalles: null, cargando: true, error: '' });
+    try {
+      const query = tiendaSeleccionada
+        ? `?id_tienda=${encodeURIComponent(tiendaSeleccionada)}`
+        : '';
+      const r = await fetch(`${API}/ventas/${v.id}${query}`, {
+        credentials: 'include'
+      });
+      const datos = await r.json();
+      if (!r.ok) throw new Error(datos.error || 'No se pudo abrir la venta');
+      setVentaDetalle({
+        venta: datos.venta,
+        detalles: datos.detalles,
+        cargando: false,
+        error: ''
+      });
+    } catch (err) {
+      setVentaDetalle({
+        venta: v, detalles: null, cargando: false, error: err.message
+      });
+    }
+  };
+
+  // Ganancia bruta de la venta mostrada (precio real - costo por linea).
+  const gananciaDetalle = (ventaDetalle?.detalles || []).reduce(
+    (acc, d) => acc + Number(d.cantidad) *
+      (Number(d.precio_venta_real || 0) - Number(d.costo_unitario || 0)),
+    0
+  );
+
   return (
     <div className="min-h-screen bg-[#0F172A] p-4 sm:p-6 text-slate-100">
       {/* AVISO DE PURGA AUTOMATICA (con copia de seguridad) */}
@@ -340,7 +376,12 @@ export default function VentasVendedores() {
           </thead>
           <tbody>
             {ventasFiltradas.map((v) => (
-              <tr key={v.id} className="border-t border-slate-700">
+              <tr
+                key={v.id}
+                onClick={() => abrirDetalle(v)}
+                title="Ver detalle de la venta"
+                className="cursor-pointer border-t border-slate-700 hover:bg-slate-700/30"
+              >
                 <td className="p-4">
                   #{v.id}
                   {v.tipo === 'devolucion' && (
@@ -364,6 +405,166 @@ export default function VentasVendedores() {
           </tbody>
         </table>
       </div>
+
+      {/* Modal: detalle de la venta seleccionada */}
+      {ventaDetalle && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
+          <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-slate-600 bg-[#25364B] p-4 sm:p-6 shadow-2xl">
+
+            <div className="mb-4 flex items-start justify-between gap-3">
+              <h2 className="flex flex-wrap items-center gap-2 text-xl font-bold text-white">
+                {ventaDetalle.venta.tipo === 'devolucion' ? 'Devolución' : 'Venta'} #{ventaDetalle.venta.id}
+                {ventaDetalle.venta.tipo === 'devolucion' && (
+                  <span className="rounded-md bg-rose-900 px-2 py-0.5 text-[10px] font-bold text-rose-200">
+                    DEVOLUCIÓN
+                  </span>
+                )}
+                {ventaDetalle.venta.estado === 'anulada' && (
+                  <span className="rounded-md bg-slate-600 px-2 py-0.5 text-[10px] font-bold text-slate-100">
+                    ANULADA
+                  </span>
+                )}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setVentaDetalle(null)}
+                aria-label="Cerrar detalle"
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-700 hover:text-white"
+              >
+                <X size={20} />
+              </button>
+            </div>
+
+            {/* Datos de la venta */}
+            <div className="mb-4 grid grid-cols-2 gap-3 rounded-xl border border-slate-700 bg-[#0F172A] p-4 text-sm sm:grid-cols-3">
+              <div className="min-w-0">
+                <p className="text-xs text-slate-400">Fecha</p>
+                <p className="truncate font-semibold text-slate-100">
+                  {(ventaDetalle.venta.fecha || '—').slice(0, 16)}
+                </p>
+              </div>
+              <div className="min-w-0">
+                <p className="text-xs text-slate-400">Vendedor</p>
+                <p className="truncate font-semibold text-slate-100">
+                  {ventaDetalle.venta.vendedor || '—'}
+                </p>
+              </div>
+              <div className="min-w-0">
+                <p className="text-xs text-slate-400">Tienda</p>
+                <p className="truncate font-semibold text-slate-100">
+                  {ventaDetalle.venta.tienda || '—'}
+                </p>
+              </div>
+              <div className="min-w-0">
+                <p className="text-xs text-slate-400">Cliente</p>
+                <p className="truncate font-semibold text-slate-100">
+                  {ventaDetalle.venta.nombre_cliente || 'Consumidor final'}
+                </p>
+              </div>
+              <div className="min-w-0">
+                <p className="text-xs text-slate-400">Forma de pago</p>
+                <p className="font-semibold capitalize text-slate-100">
+                  {ventaDetalle.venta.forma_pago || '—'}
+                </p>
+              </div>
+              <div className="min-w-0">
+                <p className="text-xs text-slate-400">Factura</p>
+                <p className="font-semibold text-slate-100">
+                  {Number(ventaDetalle.venta.con_factura) === 1
+                    ? 'Con factura (+13%)'
+                    : 'Sin factura'}
+                </p>
+              </div>
+            </div>
+
+            {ventaDetalle.cargando && (
+              <p className="p-4 text-center text-sm text-slate-400">
+                Cargando detalles...
+              </p>
+            )}
+            {ventaDetalle.error && (
+              <p className="rounded-lg border border-rose-800 bg-rose-950 p-3 text-sm text-rose-200">
+                {ventaDetalle.error}
+              </p>
+            )}
+
+            {/* Lineas de la venta: precio de venta vs precio real cobrado */}
+            {!ventaDetalle.cargando && !ventaDetalle.error && (
+              <div className="overflow-x-auto rounded-xl border border-slate-700">
+                <table className="w-full text-left text-sm">
+                  <thead className="bg-[#334155] text-slate-200">
+                    <tr>
+                      <th className="p-3">Producto</th>
+                      <th className="whitespace-nowrap p-3 text-center">Cant.</th>
+                      <th className="whitespace-nowrap p-3 text-right">P. de venta</th>
+                      <th className="whitespace-nowrap p-3 text-right">P. vendido (real)</th>
+                      <th className="whitespace-nowrap p-3 text-right">Costo</th>
+                      <th className="whitespace-nowrap p-3 text-right">Subtotal</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {(ventaDetalle.detalles || []).map((d) => {
+                      const encima = Number(d.precio_venta_real) > Number(d.precio_lista);
+                      return (
+                        <tr key={d.id} className="border-t border-slate-700">
+                          <td className="p-3 font-semibold">{d.producto}</td>
+                          <td className="p-3 text-center">{Number(d.cantidad)}</td>
+                          <td className="whitespace-nowrap p-3 text-right text-slate-300">
+                            ${Number(d.precio_lista || 0).toFixed(2)}
+                          </td>
+                          <td className={`whitespace-nowrap p-3 text-right font-bold ${
+                            encima ? 'text-amber-300' : 'text-slate-100'
+                          }`}>
+                            ${Number(d.precio_venta_real || 0).toFixed(2)}
+                            {encima && (
+                              <span className="ml-1 text-[10px]" title="Se vendió por encima del precio de venta">
+                                ▲
+                              </span>
+                            )}
+                          </td>
+                          <td className="whitespace-nowrap p-3 text-right text-slate-300">
+                            ${Number(d.costo_unitario || 0).toFixed(2)}
+                          </td>
+                          <td className="whitespace-nowrap p-3 text-right font-bold">
+                            ${Number(d.sub_total || 0).toFixed(2)}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+                <p className="border-t border-slate-700 bg-[#0F172A] p-2 text-[11px] text-slate-500">
+                  El "P. de venta" es el precio ACTUAL del producto; el "P. vendido" es el
+                  que quedó registrado en la venta.
+                </p>
+              </div>
+            )}
+
+            {/* Totales */}
+            <div className="mt-4 flex flex-wrap items-center justify-end gap-x-4 gap-y-2 border-t border-slate-600 pt-4">
+              {ventaDetalle.venta.tipo === 'venta' &&
+                ventaDetalle.venta.estado === 'completada' && (
+                <p className="text-sm text-slate-300">
+                  Ganancia bruta:{' '}
+                  <span className="font-bold text-emerald-300">
+                    ${gananciaDetalle.toFixed(2)}
+                  </span>
+                </p>
+              )}
+              <p className="text-lg font-extrabold text-white">
+                Total: ${Number(ventaDetalle.venta.total || 0).toFixed(2)}
+              </p>
+              <button
+                type="button"
+                onClick={() => setVentaDetalle(null)}
+                className="rounded-lg bg-slate-600 px-4 py-2 text-white hover:bg-slate-500"
+              >
+                Cerrar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Modal: purga de registros con más de 3 meses */}
       {modalPurga && (

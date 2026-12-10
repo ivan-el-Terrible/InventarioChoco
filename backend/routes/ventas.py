@@ -109,14 +109,27 @@ def obtener_ventas():
 @ventas_bp.route('/ventas/<int:id_venta>', methods=['GET'])
 @roles_permitidos('admin', 'vendedor')
 def obtener_venta(id_venta):
+    """Detalle de una venta: quien vendio, que vendio, a que precio
+    real y a que costo.
+
+    El admin puede elegir la tienda con ?id_tienda= (igual que la lista
+    de ventas por vendedor). En cada linea se devuelve el precio de
+    venta ACTUAL del producto (precio_lista) junto al precio al que se
+    vendio de verdad (precio_venta_real, congelado en la venta).
+    """
     db = get_db()
     try:
-        id_tienda = tienda_actual(db, session.get('id_tienda'))
+        id_tienda = tienda_param(
+            db, session.get('rol'), session.get('id_tienda'),
+            request.args.get('id_tienda', type=int)
+        )
         consulta = '''
-            SELECT v.id, v.fecha, v.nombre_cliente, v.total,
-                   v.forma_pago, v.id_vendedor, u.nombre AS vendedor
+            SELECT v.id, v.id_tienda, v.fecha, v.tipo, v.estado,
+                   v.nombre_cliente, v.total, v.forma_pago, v.con_factura,
+                   v.id_vendedor, u.nombre AS vendedor, t.nombre AS tienda
             FROM ventas v
             LEFT JOIN usuarios u ON v.id_vendedor = u.id
+            LEFT JOIN tiendas t ON t.id = v.id_tienda
             WHERE v.id = ? AND v.id_tienda = ?
         '''
         parametros = [id_venta, id_tienda]
@@ -129,12 +142,19 @@ def obtener_venta(id_venta):
 
         detalles = db.execute('''
             SELECT dv.id, dv.id_producto, p.nombre AS producto,
-                   dv.cantidad, dv.precio_venta_real, dv.sub_total
+                   dv.cantidad, dv.precio_venta_real, dv.costo_unitario,
+                   dv.sub_total,
+                   COALESCE(i.precio_venta, 0) AS precio_lista
             FROM detalle_ventas dv
             INNER JOIN productos p ON dv.id_producto = p.id
+            LEFT JOIN inventario i
+                ON i.id_producto = dv.id_producto AND i.id_tienda = ?
             WHERE dv.id_venta = ?
-        ''', (id_venta,)).fetchall()
-        return jsonify({'venta': dict(venta), 'detalles': [dict(d) for d in detalles]})
+        ''', (id_tienda, id_venta)).fetchall()
+        return jsonify({
+            'venta': dict(venta),
+            'detalles': [dict(d) for d in detalles]
+        })
     finally:
         db.close()
 
@@ -166,6 +186,9 @@ def registrar_venta():
         return jsonify({'error': 'La venta debe tener al menos un producto'}), 400
 
     # Consolidar productos repetidos antes de comprobar existencias.
+    # Se agrupa por producto Y precio: el vendedor puede vender dos
+    # tandas del mismo producto a precios negociados distintos.
+    lineas = {}
     cantidades = {}
     for item in detalles:
         if not isinstance(item, dict):
@@ -180,6 +203,24 @@ def registrar_venta():
         # Rechazar 1.5 en lugar de truncarlo a 1.
         if str(item.get('cantidad')).strip() not in (str(cantidad),):
             return jsonify({'error': 'La cantidad debe ser un entero positivo'}), 400
+
+        # Precio negociado por el vendedor (opcional). Se valida contra el
+        # precio de venta dentro de la transaccion: nunca puede ser menor.
+        precio_pedido = None
+        if item.get('precio_venta') is not None:
+            try:
+                precio_pedido = float(item.get('precio_venta'))
+            except (TypeError, ValueError, OverflowError):
+                return jsonify({
+                    'error': 'El precio de venta debe ser un número'
+                }), 400
+            if not (0 <= precio_pedido < float('inf')):
+                return jsonify({
+                    'error': 'El precio de venta debe ser válido y no negativo'
+                }), 400
+
+        clave = (id_producto, precio_pedido)
+        lineas[clave] = lineas.get(clave, 0) + cantidad
         cantidades[id_producto] = cantidades.get(id_producto, 0) + cantidad
 
     db = get_db()
@@ -187,8 +228,8 @@ def registrar_venta():
         id_tienda = tienda_actual(db, session.get('id_tienda'))
         # Impide que dos ventas simultáneas consuman las mismas existencias.
         db.execute('BEGIN IMMEDIATE')
-        productos = []
-        total = 0.0
+        # 1) Verificar existencias por producto (una sola vez).
+        productos = {}
         for id_producto, cantidad in cantidades.items():
             producto = db.execute('''
                 SELECT p.id, p.nombre,
@@ -207,11 +248,44 @@ def registrar_venta():
                     f"Stock insuficiente para {producto['nombre']}. "
                     f"Disponible: {producto['stock']}"
                 )
-            precio = float(producto['precio_venta'])
+            productos[id_producto] = producto
+
+        # 2) Cada linea con su precio: el de lista o el negociado por el
+        #    vendedor. Regla del negocio: NUNCA menor al precio de venta.
+        stocks = {}
+        filas = []
+        total = 0.0
+        for (id_producto, precio_pedido), cantidad in lineas.items():
+            producto = productos[id_producto]
+            precio_lista = float(producto['precio_venta'])
+
+            if precio_pedido is None:
+                precio = precio_lista
+            elif precio_pedido < precio_lista:
+                raise ValueError(
+                    f"No se puede vender {producto['nombre']} por debajo "
+                    f"del precio de venta (${precio_lista:g}). "
+                    f"Precio indicado: ${precio_pedido:g}"
+                )
+            else:
+                precio = precio_pedido
+
             costo = float(producto['costo_promedio'] or 0)
             subtotal = round(cantidad * precio, 2)
             total = round(total + subtotal, 2)
-            productos.append((producto, cantidad, precio, costo, subtotal))
+
+            # Saldos encadenados: dos lineas del mismo producto restan una
+            # tras otra en el kardex.
+            if id_producto not in stocks:
+                stocks[id_producto] = float(producto['stock'])
+            stock_anterior = stocks[id_producto]
+            stock_nuevo = stock_anterior - cantidad
+            stocks[id_producto] = stock_nuevo
+
+            filas.append(
+                (producto, cantidad, precio, costo, subtotal,
+                 stock_anterior, stock_nuevo)
+            )
 
         subtotal_venta = round(total, 2)
 
@@ -241,9 +315,7 @@ def registrar_venta():
 
         id_venta = cursor.lastrowid
 
-        for producto, cantidad, precio, costo, subtotal in productos:
-            stock_anterior = producto['stock']
-            stock_nuevo = stock_anterior - cantidad
+        for producto, cantidad, precio, costo, subtotal, stock_anterior, stock_nuevo in filas:
             db.execute('''
                 INSERT INTO detalle_ventas
                     (id_venta, id_producto, cantidad,
