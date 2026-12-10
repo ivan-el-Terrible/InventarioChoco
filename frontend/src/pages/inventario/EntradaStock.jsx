@@ -225,7 +225,7 @@ export default function EntradaStock() { //duda
     );
 
   return (
-    <div className="p-6 bg-[#0F172A] min-h-screen text-slate-100"> 
+    <div className="p-4 sm:p-6 bg-[#0F172A] min-h-screen text-slate-100"> 
       <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-slate-100">AÑADIR PRODUCTOS AGOTADOS</h1> {/**este es el titulo de la pagina  */}

@@ -11,7 +11,8 @@ import {
   Users,
   ReceiptText,
   Wallet,
-  Undo2
+  Undo2,
+  X
 } from 'lucide-react';
 
 /*ste componente se encarga de la navegación entre los módulos. Oculta o muestra opciones 
@@ -23,8 +24,10 @@ export default function Sidebar({ usuario = { nombre: 'Iván', rol: 'admin' }, a
   return (
     <>
     {abierto && <button aria-label="Cerrar menú" onClick={onClose} className="fixed inset-0 z-30 bg-slate-950/50 lg:hidden" />}
-    <aside className={`fixed inset-y-0 left-0 z-40 w-[17rem] bg-slate-950 text-slate-300 flex flex-col justify-between border-r border-slate-800 transition-transform duration-200 lg:translate-x-0 ${abierto ? 'translate-x-0' : '-translate-x-full'}`}>
-      <div>
+    <aside className={`fixed inset-y-0 left-0 z-40 w-[17rem] bg-slate-950 text-slate-300 flex flex-col border-r border-slate-800 transition-transform duration-200 lg:translate-x-0 ${abierto ? 'translate-x-0' : '-translate-x-full'}`}>
+      {/* Logo + usuario + navegación: si el menú no cabe en la pantalla
+          (móviles pequeños o landscape) esta zona se desliza sola. */}
+      <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain">
         {/* Logo / Nombre del Negocio */}
         <div className="p-6 border-b border-slate-500 flex items-center gap-3">
           <div className="p-2  text-white rounded-xl font-bold">
@@ -38,6 +41,14 @@ export default function Sidebar({ usuario = { nombre: 'Iván', rol: 'admin' }, a
             <h1 className="font-bold text-white text-base leading-tight">Inventario Choco</h1>
             <span className="text-xs text-slate-500 font-medium">Ventas e inventario</span>
           </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Cerrar menú"
+            className="ml-auto rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white lg:hidden"
+          >
+            <X size={20} />
+          </button>
         </div>
 
         {/* Info del Usuario Logueado */}

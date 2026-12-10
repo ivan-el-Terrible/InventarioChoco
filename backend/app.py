@@ -116,8 +116,10 @@ if __name__ == '__main__':
     from waitress import serve
 
     # En un host (Render/Railway/etc.) se define HOST=0.0.0.0 y PORT=8080.
-    # En local no hay que configurar nada: sigue en 127.0.0.1:5000.
-    _host = os.environ.get('HOST', '127.0.0.1')
+    # En local no hay que configurar nada: escucha en 127.0.0.1 Y en ::1,
+    # porque Windows resuelve "localhost" primero a IPv6 (::1) y escuchar
+    # solo en 127.0.0.1 dejaba localhost:5000 sin servidor.
+    _host = os.environ.get('HOST')
     _puerto = int(os.environ.get('PORT', '5000'))
 
     def vigia():
@@ -152,16 +154,36 @@ if __name__ == '__main__':
 
     threading.Thread(target=vigia, daemon=True).start()
 
-    print(f'InventarioChoco: http://{_host}:{_puerto}')
+    if _host:
+        print(f'InventarioChoco: http://{_host}:{_puerto}')
+    else:
+        print(
+            f'InventarioChoco: http://localhost:{_puerto} '
+            f'(tambien http://127.0.0.1:{_puerto})'
+        )
     # 12 hilos: el frontend lanza varios pedidos en paralelo y si la red a
     # Turso se corta a mitad de peticion, sobra margen mientras se reconecta.
     # Si el vigia relanza el servidor, el puerto puede tardar un instante en
     # liberarse: se reintenta en lugar de morir.
     for intento in range(10):
         try:
-            serve(app, host=_host, port=_puerto, threads=12)
+            if _host:
+                # Host en la nube (Render/Railway): HOST y PORT tal cual.
+                serve(app, host=_host, port=_puerto, threads=12)
+            else:
+                # Local: escucha en IPv4 E IPv6 para que localhost tambien
+                # responda (localhost:5000 y 127.0.0.1:5000).
+                try:
+                    serve(
+                        app,
+                        listen=[f'127.0.0.1:{_puerto}', f'[::1]:{_puerto}'],
+                        threads=12
+                    )
+                except (OSError, ValueError):
+                    # Maquina sin IPv6 o waitress sin soporte: solo IPv4.
+                    serve(app, host='127.0.0.1', port=_puerto, threads=12)
             break
         except OSError:
-            print(f'puerto 5000 ocupado, reintentando ({intento + 1}/10)...',
+            print(f'puerto {_puerto} ocupado, reintentando ({intento + 1}/10)...',
                   flush=True)
             time.sleep(2)

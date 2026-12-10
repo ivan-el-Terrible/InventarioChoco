@@ -120,7 +120,7 @@ export default function Gastos({ usuario }) {
     setFormulario({ ...formulario, [campo]: e.target.value });
 
   return (
-    <div className="min-h-screen bg-[#0F172A] p-6 text-slate-100">
+    <div className="min-h-screen bg-[#0F172A] p-4 sm:p-6 text-slate-100">
       {/* ENCABEZADO */}
       <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
         <div>

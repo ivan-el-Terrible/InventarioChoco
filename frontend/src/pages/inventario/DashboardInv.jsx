@@ -96,7 +96,7 @@ export default function DashboardInv() {
   );
 
   return (
-    <div className="min-h-screen space-y-6 bg-[#0F172A] p-6 text-slate-100">
+    <div className="min-h-screen space-y-6 bg-[#0F172A] p-4 sm:p-6 text-slate-100">
 
       {/* ENCABEZADO */}
       <div className="flex flex-wrap items-center justify-between gap-4">

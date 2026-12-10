@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useSearchParams, useNavigate } from 'react-router-dom';
-import { Plus, Search, AlertTriangle, Eye, Edit, Package, DollarSign, Store, X, Pencil, Printer, FileSpreadsheet } from 'lucide-react';
+import { Plus, Search, AlertTriangle, Eye, Edit, Package, DollarSign, Store, X, Pencil, Printer, FileSpreadsheet, Trash2, ArrowLeftRight, Filter } from 'lucide-react';
 import FormProducto from './FormProducto';
 import Kardex from './Kardex';
 import useAutoRefetch from '../../hooks/useAutoRefetch';
@@ -19,6 +19,8 @@ export default function ListaProductos({ usuario }) {
   const [tiendas, setTiendas] = useState([]);
   const [tiendaSeleccionada, setTiendaSeleccionada] = useState('');
   const [busqueda, setBusqueda] = useState('');
+  // Filtro por estado de stock: todos, con stock, bajo (1 a 5) o agotados.
+  const [filtroStock, setFiltroStock] = useState('todos');
   const [modalAbierto, setModalAbierto] = useState(false);
   const [modalTienda, setModalTienda] = useState(false);
   const [tiendaEditId, setTiendaEditId] = useState(null);
@@ -28,10 +30,26 @@ export default function ListaProductos({ usuario }) {
   const [productoSeleccionadoKardex, setProductoSeleccionadoKardex] = useState(null);
   const [productoEditar, setProductoEditar] = useState(null);
   const [nuevoPrecioVenta, setNuevoPrecioVenta] = useState('');
+  // Datos del catalogo editables en el modal: nombre, categoria y
+  // proveedor (el precio de venta sigue siendo de la tienda elegida).
+  const [formEditar, setFormEditar] = useState({
+    nombre: '', categoria: '', proveedor: '', telefono: ''
+  });
   const [guardandoPrecio, setGuardandoPrecio] = useState(false);
   const [errorPrecio, setErrorPrecio] = useState('');
   const [exportando, setExportando] = useState(false);
   const [errorExcel, setErrorExcel] = useState('');
+  // Modal de eliminacion: { producto, estado, cargando }
+  const [modalEliminar, setModalEliminar] = useState(null);
+  const [eliminando, setEliminando] = useState(false);
+  const [errorEliminar, setErrorEliminar] = useState('');
+  // Modal de traspaso: { producto, tiendas, cargando }
+  const [modalTraspaso, setModalTraspaso] = useState(null);
+  const [traspasoDestino, setTraspasoDestino] = useState('');
+  const [traspasoCantidad, setTraspasoCantidad] = useState('');
+  const [guardandoTraspaso, setGuardandoTraspaso] = useState(false);
+  const [errorTraspaso, setErrorTraspaso] = useState('');
+  const [avisoExito, setAvisoExito] = useState('');
 
   // silencioso = true evita el parpadeo de "Cargando" en la auto-actualización.
   const cargarProductos = useCallback(async (silencioso = false) => {
@@ -173,16 +191,44 @@ export default function ListaProductos({ usuario }) {
     await cargarProductos();
   };
 
-  const actualizarPrecioVenta = async () => {
+  // Guarda los cambios del modal: primero los datos del catalogo
+  // (nombre, categoria, proveedor) y luego el precio de venta de la
+  // tienda que se esta viendo.
+  const guardarCambiosProducto = async () => {
     if (!esAdmin || !productoEditar || guardandoPrecio) return;
     const precio = Number(nuevoPrecioVenta);
     if (nuevoPrecioVenta.trim() === '' || !Number.isFinite(precio) || precio < 0) {
       setErrorPrecio('Introduce un precio de venta válido.');
       return;
     }
+    if (!formEditar.nombre.trim()) {
+      setErrorPrecio('El nombre del producto es obligatorio.');
+      return;
+    }
     setGuardandoPrecio(true);
     setErrorPrecio('');
     try {
+      // 1) Datos del catálogo (valen para todas las tiendas).
+      const respuestaDatos = await fetch(
+        `/productos/${productoEditar.id}`,
+        {
+          method: 'PATCH',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            nombre: formEditar.nombre.trim(),
+            categoria: formEditar.categoria.trim() || null,
+            proveedor: formEditar.proveedor.trim() || null,
+            telefono_proveedor: formEditar.telefono.trim() || null
+          })
+        }
+      );
+      const resultadoDatos = await respuestaDatos.json();
+      if (!respuestaDatos.ok) {
+        throw new Error(resultadoDatos.error || 'No se pudieron guardar los datos del producto.');
+      }
+
+      // 2) Precio de venta (solo de la tienda elegida).
       const respuesta = await fetch(
         `/productos/${productoEditar.id}/precio-venta`,
         {
@@ -196,15 +242,16 @@ export default function ListaProductos({ usuario }) {
       if (!respuesta.ok) {
         throw new Error(resultado.error || 'No se pudo actualizar el precio de venta.');
       }
+
       const actualizado = await cargarProductos();
       if (!actualizado) {
-          setErrorPrecio('El precio se guardó, pero no se pudo actualizar la lista. Recarga la página.');
+        setErrorPrecio('Los cambios se guardaron, pero no se pudo actualizar la lista. Recarga la página.');
         return;
       }
       setProductoEditar(null);
       setNuevoPrecioVenta('');
     } catch (error) {
-      setErrorPrecio(error.message || 'Error al guardar el precio.');
+      setErrorPrecio(error.message || 'Error al guardar los cambios.');
     } finally {
       setGuardandoPrecio(false);
     }
@@ -217,15 +264,155 @@ export default function ListaProductos({ usuario }) {
     navigate(`/inventario/entradas?producto=${encodeURIComponent(p.id)}`);
   };
 
+  // Aviso de eliminacion: el backend dice si el producto cumple las reglas
+  // (stock 0 en TODAS las tiendas hace mas de 1 mes y sin ventas que lo
+  // referencien) y el admin decide con esa informacion.
+  const abrirEliminar = async (p) => {
+    if (!esAdmin) return;
+    setErrorEliminar('');
+    setModalEliminar({ producto: p, estado: null, cargando: true });
+    try {
+      const respuesta = await fetch(
+        `/productos/${p.id}/estado-eliminacion`,
+        { credentials: 'include' }
+      );
+      const datos = await respuesta.json();
+      if (!respuesta.ok) {
+        throw new Error(datos.error || 'No se pudo verificar el producto.');
+      }
+      setModalEliminar({ producto: p, estado: datos, cargando: false });
+    } catch (error) {
+      setModalEliminar({ producto: p, estado: null, cargando: false });
+      setErrorEliminar(error.message);
+    }
+  };
+
+  const confirmarEliminar = async () => {
+    if (!modalEliminar || eliminando) return;
+    setEliminando(true);
+    setErrorEliminar('');
+    try {
+      const respuesta = await fetch(
+        `/productos/${modalEliminar.producto.id}`,
+        { method: 'DELETE', credentials: 'include' }
+      );
+      const datos = await respuesta.json();
+      if (!respuesta.ok) {
+        // El stock pudo cambiar desde que se abrio el aviso: se muestran
+        // los bloqueos que reporta el servidor.
+        const bloqueos = Array.isArray(datos.bloqueos)
+          ? ' ' + datos.bloqueos.map((b) => b.mensaje).join(' ')
+          : '';
+        throw new Error((datos.error || 'No se pudo eliminar el producto.') + bloqueos);
+      }
+      const nombre = datos.nombre ?? modalEliminar.producto.nombre;
+      setModalEliminar(null);
+      setAvisoExito(`Producto "${nombre}" eliminado correctamente.`);
+      await cargarProductos();
+    } catch (error) {
+      setErrorEliminar(error.message);
+    } finally {
+      setEliminando(false);
+    }
+  };
+
+  // Traspaso entre tiendas: carga el stock del producto en cada tienda
+  // para elegir destino y cantidad (solo admin, el origen es la tienda
+  // que se esta viendo).
+  const abrirTraspaso = async (p) => {
+    if (!esAdmin) return;
+    setErrorTraspaso('');
+    setTraspasoDestino('');
+    setTraspasoCantidad('');
+    setModalTraspaso({ producto: p, tiendas: null, cargando: true });
+    try {
+      const respuesta = await fetch(`/productos/${p.id}/tiendas`, {
+        credentials: 'include'
+      });
+      const datos = await respuesta.json();
+      if (!respuesta.ok) {
+        throw new Error(datos.error || 'No se pudo cargar el stock por tienda.');
+      }
+      setModalTraspaso({ producto: p, tiendas: datos.tiendas || [], cargando: false });
+    } catch (error) {
+      setModalTraspaso({ producto: p, tiendas: null, cargando: false });
+      setErrorTraspaso(error.message);
+    }
+  };
+
+  const confirmarTraspaso = async () => {
+    if (!modalTraspaso || guardandoTraspaso) return;
+    const cantidad = Number(traspasoCantidad);
+    if (!traspasoDestino) {
+      setErrorTraspaso('Elige la tienda de destino.');
+      return;
+    }
+    if (traspasoCantidad.trim() === '' || !Number.isInteger(cantidad) || cantidad <= 0) {
+      setErrorTraspaso('La cantidad debe ser un entero mayor a cero.');
+      return;
+    }
+    if (cantidad > modalTraspaso.producto.stock) {
+      setErrorTraspaso(
+        `La cantidad no puede superar el stock del origen (${modalTraspaso.producto.stock}).`
+      );
+      return;
+    }
+    setGuardandoTraspaso(true);
+    setErrorTraspaso('');
+    try {
+      const respuesta = await fetch(
+        `/productos/${modalTraspaso.producto.id}/traspaso`,
+        {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            id_tienda_origen: tiendaSeleccionada,
+            id_tienda_destino: traspasoDestino,
+            cantidad
+          })
+        }
+      );
+      const datos = await respuesta.json();
+      if (!respuesta.ok) {
+        throw new Error(datos.error || 'No se pudo registrar el traspaso.');
+      }
+      setModalTraspaso(null);
+      setAvisoExito(
+        `Traspaso de ${datos.cantidad} unidad(es) de "${datos.nombre}" a ${datos.destino} registrado.`
+      );
+      await cargarProductos(true);
+    } catch (error) {
+      setErrorTraspaso(error.message);
+    } finally {
+      setGuardandoTraspaso(false);
+    }
+  };
+
+  // El aviso de exito desaparece solo pasados unos segundos.
+  useEffect(() => {
+    if (!avisoExito) return;
+    const temporizador = setTimeout(() => setAvisoExito(''), 6000);
+    return () => clearTimeout(temporizador);
+  }, [avisoExito]);
+
   const textoBusqueda = busqueda.toLowerCase().trim();
-  const productosFiltrados = productos.filter((p) => (
-    p.nombre.toLowerCase().includes(textoBusqueda) ||
-    p.codigo.toLowerCase().includes(textoBusqueda) ||
-    p.codOrigen.toLowerCase().includes(textoBusqueda) ||
-    p.categoria.toLowerCase().includes(textoBusqueda) ||
-    p.marca.toLowerCase().includes(textoBusqueda) ||
-    p.proveedor.toLowerCase().includes(textoBusqueda)
-  ));
+  const productosFiltrados = productos.filter((p) => {
+    const coincideBusqueda =
+      p.nombre.toLowerCase().includes(textoBusqueda) ||
+      p.codigo.toLowerCase().includes(textoBusqueda) ||
+      p.codOrigen.toLowerCase().includes(textoBusqueda) ||
+      p.categoria.toLowerCase().includes(textoBusqueda) ||
+      p.marca.toLowerCase().includes(textoBusqueda) ||
+      p.proveedor.toLowerCase().includes(textoBusqueda);
+
+    // Estado de stock elegido en el filtro del encabezado.
+    if (filtroStock === 'con' && !(p.stock > 0)) return false;
+    if (filtroStock === 'bajo' && !(p.stock > 0 && p.stock <= p.minStock)) return false;
+    if (filtroStock === 'sin' && p.stock !== 0) return false;
+
+    return coincideBusqueda;
+  });
 
   // Nombre de la tienda que se está viendo (para impresión y Excel).
   const nombreTiendaActual = () => {
@@ -353,9 +540,10 @@ export default function ListaProductos({ usuario }) {
   };
 
   return (
-    <div className="p-6 bg-[#0F172A] min-h-screen text-slate-100">
-      {/* Encabezado fijo: se mantiene visible al hacer scroll */}
-      <div className="sticky top-0 z-30 -mx-6 mb-6 flex flex-col gap-4 border-b border-slate-700/60 bg-[#0F172A] px-6 py-4 sm:flex-row sm:justify-between sm:items-center">
+    <div className="p-4 sm:p-6 bg-[#0F172A] min-h-screen text-slate-100">
+      {/* Encabezado fijo: se mantiene visible al hacer scroll, pegado
+          justo DEBAJO del header de la app (nada se superpone) */}
+      <div className="sticky top-16 z-30 -mx-4 mb-6 flex flex-col gap-4 border-b border-slate-700/60 bg-[#0F172A] px-4 py-4 sm:-mx-6 sm:px-6 sm:flex-row sm:justify-between sm:items-center">
         <div>
           <h1 className="text-2xl font-bold text-slate-100">INVENTARIO DE PRODUCTOS</h1>
           <p className="text-slate-400 text-sm">
@@ -467,24 +655,45 @@ export default function ListaProductos({ usuario }) {
         )}
       </div>
 
-      {/* Buscador */}
+      {/* Buscador + filtro por estado de stock */}
       <div className="mb-5 rounded-xl border border-slate-700 bg-[#1E293B] p-4">
-        <div className="relative">
-          <Search className="absolute left-3 top-2.5 text-slate-400" size={18} />
-          <input
-            type="text"
-            placeholder="Buscar por nombre o código o cod_origen..."
-            value={busqueda}
-            onChange={(e) => {
-                const valor = e.target.value;
-                setBusqueda(valor);
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+          <div className="relative flex-1">
+            <Search className="absolute left-3 top-2.5 text-slate-400" size={18} />
+            <input
+              type="text"
+              placeholder="Buscar por nombre o código o cod_origen..."
+              value={busqueda}
+              onChange={(e) => {
+                  const valor = e.target.value;
+                  setBusqueda(valor);
 
-                setSearchParams(
-                  valor.trim() ? { buscar: valor } : {},
-                  { replace: true } );
+                  setSearchParams(
+                    valor.trim() ? { buscar: valor } : {},
+                    { replace: true } );
                 }}
-            className="w-full rounded-lg border border-slate-500 bg-[#0F172A] py-2 pl-10 pr-4 text-sm text-white outline-none focus:ring-2 focus:ring-blue-500"
-          />
+              className="w-full rounded-lg border border-slate-500 bg-[#0F172A] py-2 pl-10 pr-4 text-sm text-white outline-none focus:ring-2 focus:ring-blue-500"
+            />
+          </div>
+
+          <div className="flex items-center gap-2">
+            <Filter size={17} className="text-slate-400" aria-hidden="true" />
+            <label htmlFor="filtro-stock" className="whitespace-nowrap text-sm text-slate-300">
+              Stock:
+            </label>
+            <select
+              id="filtro-stock"
+              value={filtroStock}
+              onChange={(e) => setFiltroStock(e.target.value)}
+              title="Filtra por el estado del stock de la tienda que estás viendo"
+              className="w-full rounded-lg border border-slate-500 bg-[#0F172A] px-3 py-2 text-sm text-white outline-none focus:ring-2 focus:ring-blue-500 sm:w-auto"
+            >
+              <option value="todos">Todos</option>
+              <option value="con">Con stock</option>
+              <option value="bajo">Stock bajo (1 a 5 unidades)</option>
+              <option value="sin">Sin stock (agotados)</option>
+            </select>
+          </div>
         </div>
       </div>
 
@@ -501,29 +710,27 @@ export default function ListaProductos({ usuario }) {
           {errorExcel}
         </p>
       )}
+      {avisoExito && (
+        <p className="mb-4 rounded-lg border border-emerald-700 bg-emerald-950 p-3 text-sm text-emerald-200">
+          {avisoExito}
+        </p>
+      )}
 
       {/* Tabla de productos: solo las filas hacen scroll, el encabezado fijo */}
       <div className="overflow-auto max-h-[70vh] rounded-xl border border-slate-700 bg-[#1E293B]">
         <table className="w-full text-left text-sm">
           <thead className="text-slate-200">
             <tr className="uppercase">
-              <th className="sticky top-0 z-10 whitespace-nowrap bg-[#334155] px-3 py-2.5">ID</th>
-              <th className="sticky top-0 z-10 whitespace-nowrap bg-[#334155] px-3 py-2.5">Cod_Origen</th>
-              <th className="sticky top-0 z-10 whitespace-nowrap bg-[#334155] px-3 py-2.5">Código</th>
-              <th className="sticky top-0 z-10 bg-[#334155] px-3 py-2.5">Nombre Producto</th>
-              <th className="sticky top-0 z-10 whitespace-nowrap bg-[#334155] px-3 py-2.5">Categoría</th>
-              <th className="sticky top-0 z-10 whitespace-nowrap bg-[#334155] px-3 py-2.5">Marca</th>
-              <th className="sticky top-0 z-10 whitespace-nowrap bg-[#334155] px-3 py-2.5">Unidad</th>
-              {esAdmin && <th className="sticky top-0 z-10 whitespace-nowrap bg-[#334155] px-3 py-2.5">Proveedor</th>}
-              {esAdmin && (
-                <>
-                  <th className="sticky top-0 z-10 whitespace-nowrap bg-[#334155] px-3 py-2.5 text-right">P. Compra</th>
-                  <th className="sticky top-0 z-10 whitespace-nowrap bg-[#334155] px-3 py-2.5 text-right">C. Promedio</th>
-                </>
-              )}
-              <th className="sticky top-0 z-10 whitespace-nowrap bg-[#334155] px-3 py-2.5 text-right">P. Venta</th>
-              <th className="sticky top-0 z-10 whitespace-nowrap bg-[#334155] px-3 py-2.5 text-center">Stock</th>
-              {esAdmin && <th className="sticky top-0 z-10 whitespace-nowrap bg-[#334155] px-3 py-2.5 text-center">Acciones</th>}
+              <th className="sticky top-0 z-10 whitespace-nowrap bg-[#334155] px-2 py-2 text-[11px]">ID</th>
+              <th title="Código y código de origen (OEM)" className="sticky top-0 z-10 whitespace-nowrap bg-[#334155] px-2 py-2 text-[11px]">Código</th>
+              <th className="sticky top-0 z-10 bg-[#334155] px-2 py-2 text-[11px]">Producto</th>
+              <th className="sticky top-0 z-10 whitespace-nowrap bg-[#334155] px-2 py-2 text-[11px]">Categoría</th>
+              <th title="Marca y unidad de venta" className="sticky top-0 z-10 whitespace-nowrap bg-[#334155] px-2 py-2 text-[11px]">Marca</th>
+              {esAdmin && <th className="sticky top-0 z-10 whitespace-nowrap bg-[#334155] px-2 py-2 text-[11px]">Proveedor</th>}
+              {esAdmin && <th title="Último precio de compra y costo promedio" className="sticky top-0 z-10 whitespace-nowrap bg-[#334155] px-2 py-2 text-[11px] text-right">Costo</th>}
+              <th className="sticky top-0 z-10 whitespace-nowrap bg-[#334155] px-2 py-2 text-[11px] text-right">P. Venta</th>
+              <th className="sticky top-0 z-10 whitespace-nowrap bg-[#334155] px-2 py-2 text-[11px] text-center">Stock</th>
+              {esAdmin && <th className="sticky top-0 z-10 whitespace-nowrap bg-[#334155] px-2 py-2 text-[11px] text-center">Acciones</th>}
             </tr>
           </thead>
           <tbody>
@@ -536,18 +743,16 @@ export default function ListaProductos({ usuario }) {
                   title={esAdmin ? 'Doble clic para registrar una entrada de stock' : undefined}
                   className={`border-t border-slate-700 hover:bg-slate-700/30 ${esAdmin ? 'cursor-pointer' : ''}`}
                 >
-                  <td className="px-3 py-2.5 text-xs font-bold text-slate-400">{p.id}</td>
-                  <td className="px-3 py-2.5 text-xs font-bold text-slate-300">
-                    <div className="max-w-[130px] truncate" title={p.codOrigen || undefined}>
-                      {p.codOrigen || '—'}
-                    </div>
-                  </td>
-                  <td className="px-3 py-2.5 text-xs font-bold text-slate-300">
-                    <div className="max-w-[120px] truncate" title={p.codigo || undefined}>
+                  <td className="px-2 py-2 text-xs font-bold text-slate-400">{p.id}</td>
+                  <td className="px-2 py-2">
+                    <div className="max-w-[110px] truncate text-xs font-bold text-slate-300" title={p.codigo || undefined}>
                       {p.codigo || '—'}
                     </div>
+                    <div className="max-w-[110px] truncate text-[11px] font-normal text-slate-400" title={p.codOrigen || undefined}>
+                      {p.codOrigen || ''}
+                    </div>
                   </td>
-                  <td className="px-3 py-2.5 font-semibold">
+                  <td className="px-2 py-2 font-semibold">
                     <div className="max-w-[280px] truncate" title={p.nombre}>
                       {p.nombre}
                     </div>
@@ -560,20 +765,22 @@ export default function ListaProductos({ usuario }) {
                       </div>
                     )}
                   </td>
-                  <td className="px-3 py-2.5 text-slate-300">
+                  <td className="px-2 py-2 text-slate-300">
                     <div className="max-w-[100px] truncate" title={p.categoria || undefined}>
                       {p.categoria || '—'}
                     </div>
                   </td>
-                  <td className="px-3 py-2.5 text-slate-300">
+                  <td className="px-2 py-2 text-slate-300">
                     <div className="max-w-[90px] truncate" title={p.marca || undefined}>
                       {p.marca || '—'}
                     </div>
+                    <div className="whitespace-nowrap text-[11px] text-slate-400">
+                      {p.unidad || ''}
+                    </div>
                   </td>
-                  <td className="whitespace-nowrap px-3 py-2.5 text-slate-300">{p.unidad || '—'}</td>
                   {esAdmin && (
-                    <td className="px-3 py-2.5 text-slate-300">
-                      <div className="max-w-[140px] truncate" title={p.proveedor || undefined}>
+                    <td className="px-2 py-2 text-slate-300">
+                      <div className="max-w-[110px] truncate" title={p.proveedor || undefined}>
                         {p.proveedor || '—'}
                       </div>
                       {p.telefonoProveedor && (
@@ -582,20 +789,20 @@ export default function ListaProductos({ usuario }) {
                     </td>
                   )}
                   {esAdmin && (
-                    <>
-                      <td className="whitespace-nowrap px-3 py-2.5 text-right text-slate-300">
+                    <td className="whitespace-nowrap px-2 py-2 text-right">
+                      <div className="text-xs text-slate-300" title="Último precio de compra">
                         ${(p.costo ?? 0).toFixed(2)}
-                      </td>
-                      <td className="whitespace-nowrap px-3 py-2.5 text-right font-semibold text-blue-400">
+                      </div>
+                      <div className="text-xs font-semibold text-blue-400" title="Costo promedio">
                         ${(p.costoPromedio ?? 0).toFixed(2)}
-                      </td>
-                    </>
+                      </div>
+                    </td>
                   )}
-                  <td className="whitespace-nowrap px-3 py-2.5 text-right font-semibold">
+                  <td className="whitespace-nowrap px-2 py-2 text-right text-xs font-semibold">
                     ${p.precio.toFixed(2)}
                   </td>
-                  <td className="whitespace-nowrap px-3 py-2.5 text-center">
-                    <span className={`inline-flex rounded-full px-3 py-1 text-xs font-bold ${
+                  <td className="whitespace-nowrap px-2 py-2 text-center">
+                    <span className={`inline-flex rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
                       esBajoStock
                         ? 'bg-red-900 text-red-200'
                         : 'bg-emerald-900 text-emerald-200'
@@ -604,29 +811,54 @@ export default function ListaProductos({ usuario }) {
                     </span>
                   </td>
                   {esAdmin && (
-                    <td className="px-3 py-2.5">
-                      <div className="flex items-center justify-center gap-2">
+                    <td className="px-2 py-2">
+                      <div className="flex items-center justify-center gap-0.5">
                         <button
                           type="button"
                           title="Ver Kardex"
                           aria-label={`Ver Kardex de ${p.nombre}`}
                           onClick={() => setProductoSeleccionadoKardex(p)}
-                          className="rounded-lg p-1.5 text-blue-400 transition-colors hover:bg-slate-700"
+                          className="rounded-lg p-1 text-blue-400 transition-colors hover:bg-slate-700"
                         >
                           <Eye size={18} />
                         </button>
                         <button
                           type="button"
-                          title="Editar precio de venta"
-                          aria-label={`Editar precio de venta de ${p.nombre}`}
+                          title="Editar producto (nombre, categoría, proveedor y precio)"
+                          aria-label={`Editar producto ${p.nombre}`}
                           onClick={() => {
                             setProductoEditar(p);
                             setNuevoPrecioVenta(String(p.precio));
+                            setFormEditar({
+                              nombre: p.nombre,
+                              categoria: p.categoria,
+                              proveedor: p.proveedor,
+                              telefono: p.telefonoProveedor
+                            });
                             setErrorPrecio('');
                           }}
-                          className="rounded-lg p-1.5 text-amber-400 transition-colors hover:bg-slate-700"
+                          className="rounded-lg p-1 text-amber-400 transition-colors hover:bg-slate-700"
                         >
                           <Edit size={18} />
+                        </button>
+                        <button
+                          type="button"
+                          title={p.stock > 0 ? 'Traspasar a otra tienda' : 'Sin stock para traspasar'}
+                          aria-label={`Traspasar ${p.nombre} a otra tienda`}
+                          disabled={p.stock <= 0}
+                          onClick={() => abrirTraspaso(p)}
+                          className="rounded-lg p-1 text-cyan-400 transition-colors hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-40"
+                        >
+                          <ArrowLeftRight size={18} />
+                        </button>
+                        <button
+                          type="button"
+                          title="Eliminar producto (verifica si se puede)"
+                          aria-label={`Eliminar ${p.nombre}`}
+                          onClick={() => abrirEliminar(p)}
+                          className="rounded-lg p-1 text-rose-400 transition-colors hover:bg-slate-700"
+                        >
+                          <Trash2 size={18} />
                         </button>
                       </div>
                     </td>
@@ -636,7 +868,7 @@ export default function ListaProductos({ usuario }) {
             })}
                 {!cargando && !errorProductos && productosFiltrados.length === 0 && (
               <tr>
-                <td colSpan={esAdmin ? 13 : 9} className="p-8 text-center text-slate-400">
+                <td colSpan={esAdmin ? 10 : 7} className="p-8 text-center text-slate-400">
                   No se encontraron productos.
                 </td>
               </tr>
@@ -727,51 +959,124 @@ export default function ListaProductos({ usuario }) {
         </div>
       )}
 
-      {/* Modal: editar precio */}
+      {/* Modal: editar producto (catálogo + precio de venta de la tienda) */}
       {esAdmin && productoEditar && (
         <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4">
           <div className="w-full max-w-md max-h-[90vh] overflow-y-auto rounded-2xl border border-slate-600 bg-[#25364B] p-6 shadow-2xl">
-            <h2 className="text-xl font-bold text-white mb-4">Editar precio de venta</h2>
+            <h2 className="text-xl font-bold text-white mb-4">Editar producto</h2>
             <p className="text-slate-200 mb-3">
-              Producto: <strong>{productoEditar.nombre}</strong>
+              ID {productoEditar.id} · Código: <strong>{productoEditar.codigo || '—'}</strong>
             </p>
-            <div className="bg-[#0F172A] p-3 rounded-lg mb-4 text-sm border border-slate-700">
+
+            {/* Datos de referencia (solo lectura) */}
+            <div className="bg-[#0F172A] p-3 rounded-lg mb-4 text-sm border border-slate-700 space-y-1">
+              <p className="text-slate-300">
+                Se vende por: <strong>{productoEditar.unidad || 'unidad'}</strong>
+                <span className="text-slate-500 text-xs"> (unidad, juego, par...)</span>
+              </p>
               <p className="text-slate-300">Último costo: ${(productoEditar.costo ?? 0).toFixed(2)}</p>
               <p className="text-emerald-400">
                 Costo promedio: ${(productoEditar.costoPromedio ?? 0).toFixed(2)}
               </p>
             </div>
-            <label htmlFor="nuevo-precio-venta" className="block text-sm text-slate-200 mb-2">
-              Nuevo precio de venta
-            </label>
-            <input
-              id="nuevo-precio-venta"
-              type="number"
-              min="0"
-              step="0.01"
-              value={nuevoPrecioVenta}
-              onChange={(e) => setNuevoPrecioVenta(e.target.value)}
-              className="w-full rounded-lg border border-slate-500 bg-[#0F172A] p-3 text-white mb-4"
-            />
-            {errorPrecio && <p className="text-rose-400 text-sm mb-3">{errorPrecio}</p>}
-            <div className="flex justify-end gap-3">
-              <button
-                type="button"
-                disabled={guardandoPrecio}
-                onClick={() => setProductoEditar(null)}
-                className="rounded-lg bg-slate-600 px-4 py-2 text-white disabled:opacity-50 hover:bg-slate-500"
-              >
-                Cancelar
-              </button>
-              <button
-                type="button"
-                disabled={guardandoPrecio}
-                onClick={actualizarPrecioVenta}
-                className="rounded-lg bg-blue-600 px-4 py-2 font-semibold text-white disabled:opacity-50 hover:bg-blue-500"
-              >
-                {guardandoPrecio ? 'Guardando...' : 'Guardar precio'}
-              </button>
-            </div>
+
+            <form
+              onSubmit={(e) => { e.preventDefault(); guardarCambiosProducto(); }}
+              className="space-y-3"
+            >
+              <div>
+                <label htmlFor="editar-nombre" className="mb-1 block text-sm text-slate-200">
+                  Nombre *
+                </label>
+                <input
+                  id="editar-nombre"
+                  type="text"
+                  required
+                  value={formEditar.nombre}
+                  onChange={(e) => setFormEditar({ ...formEditar, nombre: e.target.value })}
+                  className="w-full rounded-lg border border-slate-500 bg-[#0F172A] p-3 text-white"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="editar-categoria" className="mb-1 block text-sm text-slate-200">
+                  Categoría
+                </label>
+                <input
+                  id="editar-categoria"
+                  type="text"
+                  placeholder="Ej: Filtros, Frenos, Motor..."
+                  value={formEditar.categoria}
+                  onChange={(e) => setFormEditar({ ...formEditar, categoria: e.target.value })}
+                  className="w-full rounded-lg border border-slate-500 bg-[#0F172A] p-3 text-white"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="editar-proveedor" className="mb-1 block text-sm text-slate-200">
+                  Proveedor
+                </label>
+                <input
+                  id="editar-proveedor"
+                  type="text"
+                  value={formEditar.proveedor}
+                  onChange={(e) => setFormEditar({ ...formEditar, proveedor: e.target.value })}
+                  className="w-full rounded-lg border border-slate-500 bg-[#0F172A] p-3 text-white"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="editar-telefono" className="mb-1 block text-sm text-slate-200">
+                  Teléfono del proveedor
+                </label>
+                <input
+                  id="editar-telefono"
+                  type="text"
+                  value={formEditar.telefono}
+                  onChange={(e) => setFormEditar({ ...formEditar, telefono: e.target.value })}
+                  className="w-full rounded-lg border border-slate-500 bg-[#0F172A] p-3 text-white"
+                />
+              </div>
+
+              <div className="border-t border-slate-600 pt-3">
+                <label htmlFor="nuevo-precio-venta" className="block text-sm text-slate-200 mb-2">
+                  Precio de venta (tienda: {nombreTiendaActual()})
+                </label>
+                <input
+                  id="nuevo-precio-venta"
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={nuevoPrecioVenta}
+                  onChange={(e) => setNuevoPrecioVenta(e.target.value)}
+                  className="w-full rounded-lg border border-slate-500 bg-[#0F172A] p-3 text-white"
+                />
+                <p className="mt-1 text-xs text-slate-400">
+                  El precio cambia solo en la tienda que estás viendo; el nombre, la
+                  categoría y el proveedor valen para todas.
+                </p>
+              </div>
+
+              {errorPrecio && <p className="text-rose-400 text-sm">{errorPrecio}</p>}
+
+              <div className="flex justify-end gap-3 pt-1">
+                <button
+                  type="button"
+                  disabled={guardandoPrecio}
+                  onClick={() => setProductoEditar(null)}
+                  className="rounded-lg bg-slate-600 px-4 py-2 text-white disabled:opacity-50 hover:bg-slate-500"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={guardandoPrecio}
+                  className="rounded-lg bg-blue-600 px-4 py-2 font-semibold text-white disabled:opacity-50 hover:bg-blue-500"
+                >
+                  {guardandoPrecio ? 'Guardando...' : 'Guardar cambios'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}
@@ -782,6 +1087,173 @@ export default function ListaProductos({ usuario }) {
           producto={productoSeleccionadoKardex}
           onClose={() => setProductoSeleccionadoKardex(null)}
         />
+      )}
+
+      {/* Modal: eliminar producto (con aviso de si se puede o no) */}
+      {esAdmin && modalEliminar && (
+        <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4">
+          <div className="w-full max-w-md max-h-[90vh] overflow-y-auto rounded-2xl border border-slate-600 bg-[#25364B] p-6 shadow-2xl">
+            <h2 className="text-xl font-bold text-white mb-4">Eliminar producto</h2>
+            <p className="text-slate-200 mb-4">
+              Producto: <strong>{modalEliminar.producto.nombre}</strong>
+            </p>
+
+            {modalEliminar.cargando && (
+              <p className="rounded-lg border border-slate-600 bg-[#0F172A] p-3 text-sm text-slate-300">
+                Verificando si el producto puede eliminarse...
+              </p>
+            )}
+
+            {!modalEliminar.cargando && modalEliminar.estado && (
+              modalEliminar.estado.puede_eliminar ? (
+                <div className="space-y-3">
+                  <p className="rounded-lg border border-emerald-700 bg-emerald-950 p-3 text-sm text-emerald-200">
+                    Este producto <strong>puede eliminarse</strong>: su stock está en 0
+                    en todas las tiendas desde hace más de 1 mes y ya no quedan ventas
+                    que lo referencien.
+                  </p>
+                  <p className="text-xs text-slate-400">
+                    El borrado es definitivo: también se eliminan su historial de
+                    kardex y sus filas de inventario.
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  <p className="rounded-lg border border-amber-700 bg-amber-950 p-3 text-sm text-amber-200">
+                    Este producto <strong>no</strong> se puede eliminar todavía:
+                  </p>
+                  <ul className="list-disc space-y-2 pl-5 text-sm text-slate-300">
+                    {modalEliminar.estado.bloqueos.map((b, i) => (
+                      <li key={i}>{b.mensaje}</li>
+                    ))}
+                  </ul>
+                  {modalEliminar.estado.fecha_eliminable && (
+                    <p className="text-xs text-slate-400">
+                      Fecha estimada en que podrá eliminarse:{' '}
+                      {modalEliminar.estado.fecha_eliminable}
+                    </p>
+                  )}
+                  <div className="rounded-lg border border-slate-700 bg-[#0F172A] p-3 text-xs text-slate-400">
+                    Stock por tienda:{' '}
+                    {modalEliminar.estado.tiendas
+                      .map((t) => `${t.tienda}: ${Number(t.stock)}`)
+                      .join(' · ')}
+                  </div>
+                </div>
+              )
+            )}
+
+            {errorEliminar && (
+              <p className="mt-3 rounded-lg border border-rose-800 bg-rose-950 p-3 text-sm text-rose-200">
+                {errorEliminar}
+              </p>
+            )}
+
+            <div className="mt-5 flex justify-end gap-3 border-t border-slate-600 pt-4">
+              <button
+                type="button"
+                onClick={() => setModalEliminar(null)}
+                className="rounded-lg bg-slate-600 px-4 py-2 text-white hover:bg-slate-500"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={eliminando || !modalEliminar.estado?.puede_eliminar}
+                onClick={confirmarEliminar}
+                className="rounded-lg bg-rose-600 px-4 py-2 font-semibold text-white hover:bg-rose-500 disabled:opacity-50"
+              >
+                {eliminando ? 'Eliminando...' : 'Eliminar definitivamente'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: traspasar producto a otra tienda (no cuenta como venta) */}
+      {esAdmin && modalTraspaso && (
+        <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4">
+          <div className="w-full max-w-md max-h-[90vh] overflow-y-auto rounded-2xl border border-slate-600 bg-[#25364B] p-6 shadow-2xl">
+            <h2 className="text-xl font-bold text-white mb-4">Traspasar producto</h2>
+            <p className="text-slate-200 mb-3">
+              Producto: <strong>{modalTraspaso.producto.nombre}</strong>
+            </p>
+            <p className="text-xs text-slate-400 mb-4">
+              El traspaso mueve unidades entre tiendas: se refleja en el kardex pero
+              no cuenta como venta (no suma al dashboard ni a ventas por producto).
+            </p>
+
+            <div className="bg-[#0F172A] p-3 rounded-lg mb-4 text-sm border border-slate-700 space-y-1">
+              <p className="text-slate-300">
+                Origen: <strong>{nombreTiendaActual()}</strong> · Stock:{' '}
+                <strong>{modalTraspaso.producto.stock}</strong> unidades
+              </p>
+              {!modalTraspaso.cargando && Array.isArray(modalTraspaso.tiendas) && (
+                <p className="text-xs text-slate-400">
+                  Stock en las demás tiendas:{' '}
+                  {modalTraspaso.tiendas
+                    .filter((t) => String(t.id_tienda) !== String(tiendaSeleccionada))
+                    .map((t) => `${t.nombre}: ${Number(t.stock)}`)
+                    .join(' · ') || '—'}
+                </p>
+              )}
+            </div>
+
+            <label htmlFor="traspaso-destino" className="block text-sm text-slate-200 mb-2">
+              Tienda de destino
+            </label>
+            <select
+              id="traspaso-destino"
+              value={traspasoDestino}
+              onChange={(e) => setTraspasoDestino(e.target.value)}
+              className="w-full rounded-lg border border-slate-500 bg-[#0F172A] p-3 text-white mb-4"
+            >
+              <option value="">Selecciona la tienda destino...</option>
+              {(modalTraspaso.tiendas || [])
+                .filter((t) => String(t.id_tienda) !== String(tiendaSeleccionada))
+                .map((t) => (
+                  <option key={t.id_tienda} value={t.id_tienda}>
+                    {t.nombre} — {Number(t.stock)} en stock
+                  </option>
+                ))}
+            </select>
+
+            <label htmlFor="traspaso-cantidad" className="block text-sm text-slate-200 mb-2">
+              Cantidad a traspasar
+            </label>
+            <input
+              id="traspaso-cantidad"
+              type="number"
+              min="1"
+              step="1"
+              max={modalTraspaso.producto.stock}
+              value={traspasoCantidad}
+              onChange={(e) => setTraspasoCantidad(e.target.value)}
+              className="w-full rounded-lg border border-slate-500 bg-[#0F172A] p-3 text-white mb-4"
+            />
+
+            {errorTraspaso && <p className="text-rose-400 text-sm mb-3">{errorTraspaso}</p>}
+
+            <div className="flex justify-end gap-3">
+              <button
+                type="button"
+                disabled={guardandoTraspaso}
+                onClick={() => setModalTraspaso(null)}
+                className="rounded-lg bg-slate-600 px-4 py-2 text-white disabled:opacity-50 hover:bg-slate-500"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={guardandoTraspaso || modalTraspaso.cargando}
+                onClick={confirmarTraspaso}
+                className="rounded-lg bg-cyan-600 px-4 py-2 font-semibold text-white disabled:opacity-50 hover:bg-cyan-500"
+              >
+                {guardandoTraspaso ? 'Traspasando...' : 'Traspasar'}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {esAdmin && modalAbierto && (
