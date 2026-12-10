@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
-  X, ArrowUpRight, ArrowDownLeft, FileText,
+  X, ArrowUpRight, ArrowDownLeft, ArrowLeftRight, FileText,
   Search, ClipboardList, Package, RotateCcw, Printer, FileSpreadsheet
 } from 'lucide-react';
 import SelectorTienda from '../../components/SelectorTienda';
@@ -19,11 +19,14 @@ function adaptarMovimiento(m) {
     || tipoOriginal.includes('devolucion');
   const esSalida = tipoOriginal.includes('salida')
     || tipoOriginal.includes('venta');
-  const tipo = esEntrada
-    ? 'Entrada'
-    : esSalida
-      ? 'Salida'
-      : String(m.tipo_movimiento ?? 'Otro');
+  const esTraspaso = tipoOriginal.includes('traspaso');
+  const tipo = esTraspaso
+    ? 'Traspaso'
+    : esEntrada
+      ? 'Entrada'
+      : esSalida
+        ? 'Salida'
+        : String(m.tipo_movimiento ?? 'Otro');
   return {
     id: m.id,
     idProducto: m.id_producto,
@@ -32,6 +35,9 @@ function adaptarMovimiento(m) {
     codigo: m.codigo ?? '',
     producto: m.producto ?? '',
     tipo,
+    // Direccion real del movimiento: los traspasos suman en la tienda que
+    // recibe y restan en la que envia, igual que cualquier entrada/salida.
+    direccion: esEntrada ? 'entrada' : 'salida',
     detalle: [m.motivo, m.referencia_id != null ? `Ref. #${m.referencia_id}` : '']
       .filter(Boolean).join(' · ') || 'Sin documento',
     cantidad: Number(m.cantidad ?? 0),
@@ -81,12 +87,18 @@ function useMovimientos(url) {
 function EtiquetaTipo({ tipo }) {
   const entrada = tipo === 'Entrada';
   const salida = tipo === 'Salida';
+  const traspaso = tipo === 'Traspaso';
   return (
     <span className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold ${
       entrada ? 'bg-emerald-900 text-emerald-200' :
-      salida ? 'bg-amber-900 text-amber-200' : 'bg-slate-600 text-slate-200'
+      salida ? 'bg-amber-900 text-amber-200' :
+      traspaso ? 'bg-indigo-900 text-indigo-200' :
+      'bg-slate-600 text-slate-200'
     }`}>
-      {entrada ? <ArrowDownLeft size={14} /> : salida ? <ArrowUpRight size={14} /> : null}
+      {entrada ? <ArrowDownLeft size={14} />
+        : salida ? <ArrowUpRight size={14} />
+        : traspaso ? <ArrowLeftRight size={14} />
+        : null}
       {tipo}
     </span>
   );
@@ -131,9 +143,11 @@ function KardexGeneral() {
       (!fechaInicio || fecha >= fechaInicio) && (!fechaFin || fecha <= fechaFin);
   });
 
-  const entradas = movimientosFiltrados.filter(m => m.tipo === 'Entrada')
+  // Conteos por direccion real: los traspasos suman donde entran y restan
+  // donde salen, igual que cualquier entrada o salida.
+  const entradas = movimientosFiltrados.filter(m => m.direccion === 'entrada')
     .reduce((total, m) => total + m.cantidad, 0);
-  const salidas = movimientosFiltrados.filter(m => m.tipo === 'Salida')
+  const salidas = movimientosFiltrados.filter(m => m.direccion === 'salida')
     .reduce((total, m) => total + m.cantidad, 0);
 
   const limpiarFiltros = () => {
@@ -164,7 +178,7 @@ function KardexGeneral() {
         <td>${escapar(m.producto)}</td>
         <td class="ctr">${escapar(m.tipo)}</td>
         <td>${escapar(m.detalle)}</td>
-        <td class="num">${m.tipo === 'Entrada' ? '+' : m.tipo === 'Salida' ? '-' : ''}${m.cantidad}</td>
+        <td class="num">${m.direccion === 'entrada' ? '+' : '-'}${m.cantidad}</td>
         <td class="num">${m.precioCompra == null ? '—' : `Bs ${m.precioCompra.toFixed(2)}`}</td>
         <td class="num">${m.saldoAnterior}</td>
         <td class="num">${m.saldoNuevo}</td>
@@ -227,9 +241,10 @@ function KardexGeneral() {
   };
 
   return (
-    <div className="p-6 space-y-6 bg-[#0F172A] min-h-screen text-slate-100">
-      {/* Encabezado fijo: titulo, tienda, imprimir y guardar en Excel */}
-      <div className="sticky top-0 z-30 -mx-6 flex flex-wrap items-center justify-between gap-3 border-b border-slate-700/60 bg-[#0F172A] px-6 py-4">
+    <div className="p-4 sm:p-6 space-y-4 sm:space-y-6 bg-[#0F172A] min-h-screen text-slate-100">
+      {/* Encabezado fijo: se mantiene visible al hacer scroll, pegado
+          justo DEBAJO del header de la app (nada se superpone) */}
+      <div className="sticky top-16 z-30 -mx-4 flex flex-wrap items-center justify-between gap-3 border-b border-slate-700/60 bg-[#0F172A] px-4 py-4 sm:-mx-6 sm:px-6">
         <div className="flex items-center gap-3">
           <ClipboardList className="text-yellow-500" size={30} />
           <div>
@@ -307,6 +322,7 @@ function KardexGeneral() {
               <option value="Todos">Todos</option>
               <option value="Entrada">Entradas / Compras</option>
               <option value="Salida">Salidas / Ventas</option>
+              <option value="Traspaso">Traspasos</option>
             </select>
           </div>
           <div>
@@ -357,8 +373,12 @@ function KardexGeneral() {
                   <td className="p-4 font-semibold">{m.producto}</td>
                   <td className="p-4"><EtiquetaTipo tipo={m.tipo} /></td>
                   <td className="p-4 text-slate-300">{m.detalle}</td>
-                  <td className={`p-4 text-right font-bold ${m.tipo === 'Entrada' ? 'text-emerald-400' : 'text-amber-400'}`}>
-                    {m.tipo === 'Entrada' ? '+' : m.tipo === 'Salida' ? '-' : ''}{m.cantidad}
+                  <td className={`p-4 text-right font-bold ${
+                    m.tipo === 'Traspaso' ? 'text-indigo-400'
+                      : m.direccion === 'entrada' ? 'text-emerald-400'
+                      : 'text-amber-400'
+                  }`}>
+                    {m.direccion === 'entrada' ? '+' : '-'}{m.cantidad}
                   </td>
                   <td className="p-4 text-right whitespace-nowrap text-slate-300">{formatoPrecio(m.precioCompra)}</td>
                   <td className="p-4 text-right text-slate-300">{m.saldoAnterior}</td>
@@ -440,8 +460,12 @@ function KardexIndividual({ producto, onClose }) {
                   <td className="p-3 font-mono text-xs text-slate-400">{m.fecha}</td>
                   <td className="p-3"><EtiquetaTipo tipo={m.tipo} /></td>
                   <td className="p-3 font-medium text-slate-300">{m.detalle}</td>
-                  <td className={`p-3 text-right font-bold ${m.tipo === 'Entrada' ? 'text-emerald-400' : 'text-amber-400'}`}>
-                    {m.tipo === 'Entrada' ? '+' : m.tipo === 'Salida' ? '-' : ''}{m.cantidad}
+                  <td className={`p-3 text-right font-bold ${
+                    m.tipo === 'Traspaso' ? 'text-indigo-400'
+                      : m.direccion === 'entrada' ? 'text-emerald-400'
+                      : 'text-amber-400'
+                  }`}>
+                    {m.direccion === 'entrada' ? '+' : '-'}{m.cantidad}
                   </td>
                   <td className="p-3 text-right text-slate-300">{formatoPrecio(m.precioCompra)}</td>
                   <td className="p-3 text-right text-slate-400">{m.saldoAnterior}</td>

@@ -4,7 +4,7 @@
 from flask import Blueprint, request, jsonify, session 
 from werkzeug.security import generate_password_hash, check_password_hash
 
-from database.database import get_db
+from database.database import get_db, HORA_BOLIVIA
 from auth import login_requerido, roles_permitidos
 
 
@@ -95,15 +95,16 @@ def crear_administrador_inicial():
                 (nombre_tienda or "Tienda Principal",)
             )
 
-        cursor = db.execute("""
+        cursor = db.execute(f"""
             INSERT INTO usuarios (
                 nombre,
                 email,
                 password,
                 rol,
-                activo
+                activo,
+                fecha_creacion
             )
-            VALUES (?, ?, ?, 'admin', 1)
+            VALUES (?, ?, ?, 'admin', 1, {HORA_BOLIVIA})
         """, (
             nombre,
             email,
@@ -225,16 +226,17 @@ def crear_usuario():
                     }), 400
                 id_tienda = tienda["id"]
 
-        cursor = db.execute("""
+        cursor = db.execute(f"""
             INSERT INTO usuarios (
                 nombre,
                 email,
                 password,
                 rol,
                 id_tienda,
-                activo
+                activo,
+                fecha_creacion
             )
-            VALUES (?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, 1, {HORA_BOLIVIA})
         """, (
             nombre,
             email,

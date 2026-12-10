@@ -2,7 +2,9 @@
 # Admin y vendedor pueden registrarlos; cada uno en su tienda.
 from flask import Blueprint, request, jsonify, session
 
-from database.database import get_db, tienda_actual, tienda_param
+from database.database import (
+    get_db, tienda_actual, tienda_param, HORA_BOLIVIA
+)
 from auth import roles_permitidos
 
 gastos_bp = Blueprint('gastos', __name__)
@@ -69,9 +71,10 @@ def registrar_gasto():
     db = get_db()
     try:
         id_tienda = _tienda_registro(db, datos)
-        cursor = db.execute('''
-            INSERT INTO gastos (id_tienda, id_usuario, concepto, descripcion, monto)
-            VALUES (?, ?, ?, ?, ?)
+        cursor = db.execute(f'''
+            INSERT INTO gastos
+                (id_tienda, id_usuario, concepto, descripcion, monto, fecha)
+            VALUES (?, ?, ?, ?, ?, {HORA_BOLIVIA})
         ''', (
             id_tienda,
             session['usuario_id'],

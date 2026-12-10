@@ -11,7 +11,7 @@
 #   - NUNCA se toca inventario, productos ni tiendas.
 from flask import Blueprint, jsonify, request
 
-from database.database import get_db
+from database.database import get_db, DESFASE_BOLIVIA
 from auth import roles_permitidos
 
 mantenimiento_bp = Blueprint('mantenimiento', __name__)
@@ -26,10 +26,15 @@ def _corte(meses=MESES_PODA):
 
 
 def _fecha(db, *modificadores):
-    """datetime('now', ...) con los modificadores dados."""
-    marcas = ','.join('?' * len(modificadores))
+    """datetime('now', ...) en hora de Bolivia, con modificadores extra.
+
+    Los cortes de la poda se comparan contra fechas guardadas en hora
+    boliviana, asi que se calculan sobre la misma base (no la UTC del
+    servidor, que es la que devuelve datetime('now') a secas).
+    """
+    marcas = ','.join('?' * (len(modificadores) + 1))
     return db.execute(
-        f"SELECT datetime('now', {marcas})", modificadores
+        f"SELECT datetime('now', {marcas})", (DESFASE_BOLIVIA, *modificadores)
     ).fetchone()[0]
 
 

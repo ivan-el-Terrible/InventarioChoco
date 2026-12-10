@@ -9,7 +9,10 @@ import {
   Banknote, 
   QrCode, 
   CheckCircle, 
-  Receipt 
+  Receipt,
+  Pencil,
+  Check,
+  X
 } from 'lucide-react';
 import useAutoRefetch from '../hooks/useAutoRefetch';
 
@@ -40,10 +43,17 @@ export default function VentasPro() {
       }));
       setProductos(lista);
       // Si el admin cambió un precio mientras el carrito está abierto,
-      // el carrito se actualiza solo con el precio vigente.
+      // el carrito se actualiza solo con el precio vigente. Un precio
+      // EDITADO por el vendedor se conserva, pero nunca puede quedar por
+      // debajo del nuevo precio de venta.
       setCarrito((anterior) => anterior.map((item) => {
         const actual = lista.find((p) => p.id === item.id);
-        return actual ? { ...item, precio: actual.precio, stock: actual.stock } : item;
+        if (!actual) return item;
+        const precioLista = actual.precio;
+        const precio = item.precioEditado && item.precio >= precioLista
+          ? item.precio
+          : precioLista;
+        return { ...item, stock: actual.stock, precioLista, precio };
       }));
       setError('');
     } catch (err) {
@@ -68,13 +78,25 @@ export default function VentasPro() {
   const [montoPagado, setMontoPagado] = useState('');
   const [ventaExitosa, setVentaExitosa] = useState(false);
   const [conFactura, setConFactura] = useState(true);
+  // Edicion del precio de un articulo del carrito: el vendedor puede
+  // subirlo por venta, nunca por debajo del precio de venta de lista.
+  const [editandoPrecioId, setEditandoPrecioId] = useState(null);
+  const [precioInput, setPrecioInput] = useState('');
+  const [errorPrecioEdicion, setErrorPrecioEdicion] = useState('');
 
-  // Filtrar productos
-  const productosFiltrados = productos.filter(p =>
-    p.nombre.toLowerCase().includes(busqueda.toLowerCase()) ||
-    p.codigo.toLowerCase().includes(busqueda.toLowerCase()) ||
-    p.codOrigen.toLowerCase().includes(busqueda.toLowerCase())
-  );
+  // Filtrar productos y ordenar: primero los que tienen MAS stock y al
+  // final los que no tienen (agotados). Entre cantidades iguales se
+  // ordena alfabeticamente para que la lista no "salte" entre refrescos.
+  const productosFiltrados = productos
+    .filter(p =>
+      p.nombre.toLowerCase().includes(busqueda.toLowerCase()) ||
+      p.codigo.toLowerCase().includes(busqueda.toLowerCase()) ||
+      p.codOrigen.toLowerCase().includes(busqueda.toLowerCase())
+    )
+    .sort((a, b) => {
+      if (a.stock !== b.stock) return b.stock - a.stock;
+      return a.nombre.localeCompare(b.nombre, 'es');
+    });
 
   // Agregar producto al carrito
   const agregarAlCarrito = (producto) => {
@@ -93,7 +115,14 @@ export default function VentasPro() {
         item.id === producto.id ? { ...item, cantidad: item.cantidad + 1 } : item
       ));
     } else {
-      setCarrito([...carrito, { ...producto, cantidad: 1 }]);
+      // precioLista = precio oficial del catalogo; precio = el que se
+      // cobrara (inicialmente el de lista, editable por el vendedor).
+      setCarrito([...carrito, {
+        ...producto,
+        precioLista: producto.precio,
+        precioEditado: false,
+        cantidad: 1
+      }]);
     }
   };
 
@@ -118,17 +147,55 @@ export default function VentasPro() {
     setCarrito(carrito.filter(item => item.id !== id));
   };
 
-  // Cálculos de venta
+  // Edicion del precio de un articulo: se abre al hacer clic en el
+  // precio del carrito. Regla: nunca menor al precio de venta (lista).
+  const abrirEdicionPrecio = (item) => {
+    setErrorPrecioEdicion('');
+    setPrecioInput(String(item.precio));
+    setEditandoPrecioId(item.id);
+  };
+
+  const guardarPrecioItem = (item) => {
+    const precio = Number(precioInput);
+    if (precioInput.trim() === '' || !Number.isFinite(precio) || precio < 0) {
+      setErrorPrecioEdicion('Introduce un precio válido.');
+      return;
+    }
+    if (precio < item.precioLista) {
+      setErrorPrecioEdicion(
+        `No puede ser menor al precio de venta ($${item.precioLista.toFixed(2)}).`
+      );
+      return;
+    }
+    setCarrito(carrito.map((it) =>
+      it.id === item.id ? { ...it, precio, precioEditado: true } : it
+    ));
+    setEditandoPrecioId(null);
+    setErrorPrecioEdicion('');
+  };
+
+  const cancelarEdicionPrecio = () => {
+    setEditandoPrecioId(null);
+    setErrorPrecioEdicion('');
+  };
+
+  // Cálculos de venta: el precio de venta ya ES el precio con factura.
+  // Sin factura se rebaja el 5% del precio efectivo (de lista o el
+  // ajustado por el vendedor). La rebaja se redondea por unidad, igual
+  // que en el backend, para que el total coincida al centavo.
   const subtotal = carrito.reduce(
     (acc, item) => acc + item.precio * item.cantidad,
     0
   );
 
-  const impuesto = subtotal * 0.13;
+  const totalSinFactura = carrito.reduce(
+    (acc, item) =>
+      acc + (Math.round(item.precio * 0.95 * 100) / 100) * item.cantidad,
+    0
+  );
+  const descuentoSinFactura = Math.max(0, subtotal - totalSinFactura);
 
-  const total = subtotal + impuesto;
-
-  const totalActual = conFactura ? total : subtotal;
+  const totalActual = conFactura ? subtotal : totalSinFactura;
 
   const monto = Number(montoPagado);
 
@@ -140,7 +207,9 @@ export default function VentasPro() {
 
   const procesarVenta = async (e, emitirFactura) => {
     e.preventDefault();
-    const totalAPagar = emitirFactura ? total : subtotal;
+    // Con factura se cobra el precio de venta (o el ajustado); sin
+    // factura ese mismo precio con la rebaja del 5%.
+    const totalAPagar = emitirFactura ? subtotal : totalSinFactura;
     if (guardando) return;
     if (carrito.length === 0) {
       setError('El carrito está vacío');
@@ -168,6 +237,9 @@ export default function VentasPro() {
           detalles: carrito.map((item) => ({
             id_producto: item.id,
             cantidad: item.cantidad,
+            // Precio al que se esta vendiendo (lista o negociado). El
+            // backend rechaza si es menor al precio de venta.
+            precio_venta: item.precio,
           })),
         }),
       });
@@ -200,6 +272,7 @@ export default function VentasPro() {
     setBusqueda('');
     setError('');
     setNombreCliente('Consumidor final');
+    cancelarEdicionPrecio();
     cargarProductos();
   };
 
@@ -208,8 +281,8 @@ export default function VentasPro() {
   /*de aqui para abajo es el codigo de la pagina de ventas, es decir el html y css de la pagina de ventas */
 
   return (
-    <div className="flex flex-col lg:flex-row h-[calc(100vh-4rem)] bg-slate-900 overflow-hidden">
-      
+    <div className="relative flex flex-col lg:flex-row bg-slate-900 lg:h-[calc(100vh-4rem)] lg:overflow-hidden">
+
       {/* Mensajes de estado */}
       {error && (
         <div role="alert" className="absolute top-2 left-1/2 -translate-x-1/2 z-40 bg-red-100 border border-red-300 text-red-800 px-4 py-2 rounded-lg shadow-lg max-w-lg">
@@ -217,7 +290,7 @@ export default function VentasPro() {
         </div>
       )}
       {/* SECCIÓN IZQUIERDA: Catálogo de Productos */}
-      <div className="flex-1 p-6 flex flex-col overflow-hidden">
+      <div className="p-4 sm:p-6 lg:flex-1 flex flex-col lg:overflow-hidden">
         
         {/* Cabecera y Buscador */}
         <div className="mb-6 flex flex-wrap justify-between items-center gap-4">
@@ -237,26 +310,24 @@ export default function VentasPro() {
           </div>
         </div>
 
-        {/* Grid de Tarjetas de Productos */}
-        <div className="flex-1 overflow-y-auto pr-2">
-          <div className="bg-slate-300 rounded-xl border border-slate-200 overflow-hidden">
+        {/* Grid de Tarjetas de Productos: en móvil crece con la página y en
+            escritorio desliza dentro de su panel */}
+        <div className="lg:flex-1 lg:overflow-y-auto lg:pr-2">
+          <div className="bg-slate-300 rounded-xl border border-slate-200 overflow-x-auto">
 
             <table className="w-full text-left">
               <thead className="bg-slate-800 border-b border-slate-200">
                 <tr>
-                  <th className="px-4 py-3 text-xs font-semibold text-slate-100">
-                    Cod_Origen
-                  </th>
-                  <th className="px-4 py-3 text-xs font-semibold text-slate-100">
+                  <th title="Código y código de origen (OEM)" className="px-3 py-2 text-xs font-semibold text-slate-100">
                     Código
                   </th>
-                  <th className="px-4 py-3 text-xs font-semibold text-slate-100">
-                    Nombre Producto
+                  <th className="px-3 py-2 text-xs font-semibold text-slate-100">
+                    Producto
                   </th>
-                  <th className="px-4 py-3 text-xs font-semibold text-slate-100">
+                  <th className="px-3 py-2 text-xs font-semibold text-slate-100">
                     Precio
                   </th>
-                  <th className="px-4 py-3 text-xs font-semibold text-slate-100 text-right">
+                  <th className="px-3 py-2 text-xs font-semibold text-slate-100 text-right">
                     Stock
                   </th>
                 </tr>
@@ -269,31 +340,31 @@ export default function VentasPro() {
                     onClick={() => agregarAlCarrito(p)}
                     className="hover:bg-slate-50 cursor-pointer transition-colors"
                   >
-                    <td className="px-4 py-3">
-                      <span className="text-sm font-mono font-bold text-slate-900">
-                        {p.codOrigen}
-                      </span>
+                    <td className="px-3 py-2">
+                      <div className="text-sm font-mono font-bold text-slate-900">
+                        {p.codigo || '—'}
+                      </div>
+                      <div className="text-[11px] font-mono text-slate-600">
+                        {p.codOrigen || ''}
+                      </div>
                     </td>
 
-                    <td className="px-4 py-3">
-                      <span className="text-sm font-mono font-bold text-slate-900">
-                        {p.codigo}
-                      </span>
-                    </td>
-
-                    <td className="px-4 py-3">
-                      <span className="text-sm font-semibold text-slate-900">
+                    <td className="px-3 py-2">
+                      <span
+                        className="block max-w-[240px] truncate text-sm font-semibold text-slate-900"
+                        title={p.nombre}
+                      >
                         {p.nombre}
                       </span>
                     </td>
 
-                    <td className="px-4 py-3">
-                      <span className="text-sm font-bold text-slate-900">
+                    <td className="px-3 py-2">
+                      <span className="whitespace-nowrap text-sm font-bold text-slate-900">
                         ${p.precio.toFixed(2)}
                       </span>
                     </td>
 
-                    <td className="px-4 py-3 text-right">
+                    <td className="px-3 py-2 text-right">
                       <span
                       /** condicion para que cuando el stock este bajo 5 me muestre en rojo */
                         className={`text-[12px] px-2 py-1 rounded-md font-bold ${
@@ -307,8 +378,8 @@ export default function VentasPro() {
                     </td>
                   </tr>
                 ))}
-                {cargandoProductos && <tr><td colSpan={5} className="p-4 text-center">Cargando productos...</td></tr>}
-                {!cargandoProductos && productosFiltrados.length === 0 && <tr><td colSpan={5} className="p-4 text-center">No hay productos para mostrar.</td></tr>}
+                {cargandoProductos && <tr><td colSpan={4} className="p-4 text-center">Cargando productos...</td></tr>}
+                {!cargandoProductos && productosFiltrados.length === 0 && <tr><td colSpan={4} className="p-4 text-center">No hay productos para mostrar.</td></tr>}
               </tbody>
             </table>
 
@@ -317,7 +388,7 @@ export default function VentasPro() {
       </div>
 
       {/* SECCIÓN DERECHA: Carrito y Cobro (más ancha, sin scroll interno) */}
-      <div className="w-full lg:w-[26rem] bg-slate-00 border-l border-slate-200 flex flex-col h-full shadow-lg">
+      <div className="w-full lg:w-[26rem] bg-slate-00 border-t lg:border-t-0 lg:border-l border-slate-200 flex flex-col shadow-lg">
         
         {/* Encabezado del Carrito */}
         <div className="p-3 border-b border-slate-200 flex items-center gap-2 bg-slate-500 shrink-0">
@@ -328,8 +399,9 @@ export default function VentasPro() {
           </span>
         </div>
 
-        {/* Lista de Ítems en Carrito */}
-        <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-3 divide-y divide-slate-100">
+        {/* Lista de Ítems en Carrito: en móvil se limita para que el cobro
+            quede a la vista; en escritorio desliza dentro del panel */}
+        <div className="max-h-[45vh] overflow-y-auto p-4 space-y-3 divide-y divide-slate-100 lg:max-h-none lg:flex-1 lg:min-h-0">
           {carrito.length === 0 ? (
             <div className="h-full flex flex-col items-center justify-center text-slate-400 text-center p-6">
               <ShoppingCart size={48} className="mb-2 stroke-1 text-red-500" />
@@ -339,9 +411,62 @@ export default function VentasPro() {
           ) : (
             carrito.map((item) => (
               <div key={item.id} className="pt-3 first:pt-0 flex justify-between items-center">
-                <div className="flex-1 pr-2">
+                <div className="flex-1 min-w-0 pr-2">
                   <h4 className="text-sm font-semibold text-slate-100 truncate">{item.nombre}</h4>
-                  <span className="text-xs text-slate-100">${item.precio.toFixed(2)} c/u</span>
+
+                  {editandoPrecioId === item.id ? (
+                    <form
+                      onSubmit={(e) => { e.preventDefault(); guardarPrecioItem(item); }}
+                      className="mt-1 flex flex-wrap items-center gap-1"
+                    >
+                      <input
+                        type="number"
+                        step="0.01"
+                        min={item.precioLista}
+                        value={precioInput}
+                        onChange={(e) => setPrecioInput(e.target.value)}
+                        autoFocus
+                        aria-label={`Precio de venta de ${item.nombre}`}
+                        title={`No puede ser menor al precio de venta ($${item.precioLista.toFixed(2)})`}
+                        className="w-24 rounded-md border border-blue-500 bg-slate-200 px-2 py-1 text-xs font-bold text-black outline-none focus:ring-2 focus:ring-blue-500"
+                      />
+                      <button
+                        type="submit"
+                        aria-label="Guardar precio"
+                        className="rounded-md bg-blue-600 p-1 text-white hover:bg-blue-500"
+                      >
+                        <Check size={13} />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={cancelarEdicionPrecio}
+                        aria-label="Cancelar edición de precio"
+                        className="rounded-md bg-slate-600 p-1 text-white hover:bg-slate-500"
+                      >
+                        <X size={13} />
+                      </button>
+                      {errorPrecioEdicion && (
+                        <p className="w-full text-[11px] font-semibold text-red-600">
+                          {errorPrecioEdicion}
+                        </p>
+                      )}
+                    </form>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => abrirEdicionPrecio(item)}
+                      title="Editar el precio de esta venta (no puede ser menor al precio de venta)"
+                      className="mt-0.5 inline-flex items-center gap-1 text-xs text-slate-100 underline decoration-dotted hover:text-blue-300"
+                    >
+                      <span>${item.precio.toFixed(2)} c/u</span>
+                      <Pencil size={11} />
+                      {item.precio > item.precioLista && (
+                        <span className="font-bold text-amber-300">
+                          (lista ${item.precioLista.toFixed(2)})
+                        </span>
+                      )}
+                    </button>
+                  )}
                 </div>
                 
                 {/* Controles de Cantidad */}
@@ -394,27 +519,25 @@ export default function VentasPro() {
         <div className="px-4 py-2.5 border-t border-slate-100 bg-slate-300 space-y-2 shrink-0">
           
           <div className="space-y-0.5 text-xs text-slate-600">
-
-            
             <div className="flex justify-between">
-              <span>Subtotal:</span>
+              <span>Subtotal (precio de venta):</span>
               <span>Bs {subtotal.toFixed(2)}</span>
             </div>
 
             <div className="flex justify-between">
-              <span>Recargo calculado (13%):</span>
-              <span>Bs {impuesto.toFixed(2)}</span>
+              <span>Rebaja sin factura (5%):</span>
+              <span className="font-semibold text-emerald-700">
+                -Bs {descuentoSinFactura.toFixed(2)}
+              </span>
             </div>
-            
+
             <div className="flex justify-between text-sm font-bold text-slate-900 pt-1 border-t border-slate-900">
-              
-              <span>Total sin factura:</span>
-              <span className="text-red-600">${subtotal.toFixed(2)}</span>
-            </div>
-            <div className="flex justify-between text-sm font-bold text-slate-900 pt-1 border-t border-slate-900">
-              
               <span>Total con factura:</span>
-              <span className="text-blue-600">${total.toFixed(2)}</span>
+              <span className="text-blue-600">${subtotal.toFixed(2)}</span>
+            </div>
+            <div className="flex justify-between text-sm font-bold text-slate-900 pt-1 border-t border-slate-900">
+              <span>Total sin factura:</span>
+              <span className="text-red-600">${totalSinFactura.toFixed(2)}</span>
             </div>
           </div>
 

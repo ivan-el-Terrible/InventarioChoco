@@ -1,6 +1,8 @@
 # Rutas de ventas: acceso por sesión, stock en inventario y Kardex.
 from flask import Blueprint, request, jsonify, session
-from database.database import get_db, tienda_actual, tienda_param
+from database.database import (
+    get_db, tienda_actual, tienda_param, HORA_BOLIVIA
+)
 from auth import roles_permitidos
 
 ventas_bp = Blueprint('ventas', __name__)
@@ -107,14 +109,27 @@ def obtener_ventas():
 @ventas_bp.route('/ventas/<int:id_venta>', methods=['GET'])
 @roles_permitidos('admin', 'vendedor')
 def obtener_venta(id_venta):
+    """Detalle de una venta: quien vendio, que vendio, a que precio
+    real y a que costo.
+
+    El admin puede elegir la tienda con ?id_tienda= (igual que la lista
+    de ventas por vendedor). En cada linea se devuelve el precio de
+    venta ACTUAL del producto (precio_lista) junto al precio al que se
+    vendio de verdad (precio_venta_real, congelado en la venta).
+    """
     db = get_db()
     try:
-        id_tienda = tienda_actual(db, session.get('id_tienda'))
+        id_tienda = tienda_param(
+            db, session.get('rol'), session.get('id_tienda'),
+            request.args.get('id_tienda', type=int)
+        )
         consulta = '''
-            SELECT v.id, v.fecha, v.nombre_cliente, v.total,
-                   v.forma_pago, v.id_vendedor, u.nombre AS vendedor
+            SELECT v.id, v.id_tienda, v.fecha, v.tipo, v.estado,
+                   v.nombre_cliente, v.total, v.forma_pago, v.con_factura,
+                   v.id_vendedor, u.nombre AS vendedor, t.nombre AS tienda
             FROM ventas v
             LEFT JOIN usuarios u ON v.id_vendedor = u.id
+            LEFT JOIN tiendas t ON t.id = v.id_tienda
             WHERE v.id = ? AND v.id_tienda = ?
         '''
         parametros = [id_venta, id_tienda]
@@ -127,12 +142,19 @@ def obtener_venta(id_venta):
 
         detalles = db.execute('''
             SELECT dv.id, dv.id_producto, p.nombre AS producto,
-                   dv.cantidad, dv.precio_venta_real, dv.sub_total
+                   dv.cantidad, dv.precio_venta_real, dv.costo_unitario,
+                   dv.sub_total,
+                   COALESCE(i.precio_venta, 0) AS precio_lista
             FROM detalle_ventas dv
             INNER JOIN productos p ON dv.id_producto = p.id
+            LEFT JOIN inventario i
+                ON i.id_producto = dv.id_producto AND i.id_tienda = ?
             WHERE dv.id_venta = ?
-        ''', (id_venta,)).fetchall()
-        return jsonify({'venta': dict(venta), 'detalles': [dict(d) for d in detalles]})
+        ''', (id_tienda, id_venta)).fetchall()
+        return jsonify({
+            'venta': dict(venta),
+            'detalles': [dict(d) for d in detalles]
+        })
     finally:
         db.close()
 
@@ -164,6 +186,9 @@ def registrar_venta():
         return jsonify({'error': 'La venta debe tener al menos un producto'}), 400
 
     # Consolidar productos repetidos antes de comprobar existencias.
+    # Se agrupa por producto Y precio: el vendedor puede vender dos
+    # tandas del mismo producto a precios negociados distintos.
+    lineas = {}
     cantidades = {}
     for item in detalles:
         if not isinstance(item, dict):
@@ -178,6 +203,24 @@ def registrar_venta():
         # Rechazar 1.5 en lugar de truncarlo a 1.
         if str(item.get('cantidad')).strip() not in (str(cantidad),):
             return jsonify({'error': 'La cantidad debe ser un entero positivo'}), 400
+
+        # Precio negociado por el vendedor (opcional). Se valida contra el
+        # precio de venta dentro de la transaccion: nunca puede ser menor.
+        precio_pedido = None
+        if item.get('precio_venta') is not None:
+            try:
+                precio_pedido = float(item.get('precio_venta'))
+            except (TypeError, ValueError, OverflowError):
+                return jsonify({
+                    'error': 'El precio de venta debe ser un número'
+                }), 400
+            if not (0 <= precio_pedido < float('inf')):
+                return jsonify({
+                    'error': 'El precio de venta debe ser válido y no negativo'
+                }), 400
+
+        clave = (id_producto, precio_pedido)
+        lineas[clave] = lineas.get(clave, 0) + cantidad
         cantidades[id_producto] = cantidades.get(id_producto, 0) + cantidad
 
     db = get_db()
@@ -185,8 +228,8 @@ def registrar_venta():
         id_tienda = tienda_actual(db, session.get('id_tienda'))
         # Impide que dos ventas simultáneas consuman las mismas existencias.
         db.execute('BEGIN IMMEDIATE')
-        productos = []
-        total = 0.0
+        # 1) Verificar existencias por producto (una sola vez).
+        productos = {}
         for id_producto, cantidad in cantidades.items():
             producto = db.execute('''
                 SELECT p.id, p.nombre,
@@ -205,28 +248,73 @@ def registrar_venta():
                     f"Stock insuficiente para {producto['nombre']}. "
                     f"Disponible: {producto['stock']}"
                 )
-            precio = float(producto['precio_venta'])
+            productos[id_producto] = producto
+
+        # 2) Cada linea con su precio: el de lista o el negociado por el
+        #    vendedor (NUNCA menor al precio de venta). El precio de venta
+        #    ya es CON FACTURA: sin factura se rebaja el 5% del precio.
+        stocks = {}
+        filas = []
+        total = 0.0
+        total_base = 0.0
+        for (id_producto, precio_pedido), cantidad in lineas.items():
+            producto = productos[id_producto]
+            precio_lista = float(producto['precio_venta'])
+
+            if precio_pedido is None:
+                precio_base = precio_lista
+            elif precio_pedido < precio_lista:
+                raise ValueError(
+                    f"No se puede vender {producto['nombre']} por debajo "
+                    f"del precio de venta (${precio_lista:g}). "
+                    f"Precio indicado: ${precio_pedido:g}"
+                )
+            else:
+                precio_base = precio_pedido
+
+            # Sin factura: 5% de rebaja sobre el precio (de lista o del
+            # ajustado por el vendedor, que siempre queda en ganancia).
+            # Con factura: el precio tal cual (ya lo incluye).
+            if con_factura:
+                precio = precio_base
+            else:
+                precio = round(precio_base * 0.95, 2)
+
             costo = float(producto['costo_promedio'] or 0)
             subtotal = round(cantidad * precio, 2)
+            subtotal_base = round(cantidad * precio_base, 2)
             total = round(total + subtotal, 2)
-            productos.append((producto, cantidad, precio, costo, subtotal))
+            total_base = round(total_base + subtotal_base, 2)
 
-        subtotal_venta = round(total, 2)
+            # Saldos encadenados: dos lineas del mismo producto restan una
+            # tras otra en el kardex.
+            if id_producto not in stocks:
+                stocks[id_producto] = float(producto['stock'])
+            stock_anterior = stocks[id_producto]
+            stock_nuevo = stock_anterior - cantidad
+            stocks[id_producto] = stock_nuevo
 
-        recargo = round(subtotal_venta * 0.13, 2) if con_factura else 0.0
+            filas.append(
+                (producto, cantidad, precio, costo, subtotal,
+                 stock_anterior, stock_nuevo)
+            )
 
-        total = round(subtotal_venta + recargo, 2)
+        # Ya no hay recargo de factura: el precio de venta ya lo incluye.
+        # Sin factura el 5% ya se desconto linea por linea.
+        total = round(total, 2)
+        descuento = round(total_base - total, 2)
 
-        cursor = db.execute('''
+        cursor = db.execute(f'''
             INSERT INTO ventas (
                 id_tienda,
                 id_vendedor,
                 nombre_cliente,
                 total,
                 forma_pago,
-                con_factura
+                con_factura,
+                fecha
             )
-            VALUES (?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, {HORA_BOLIVIA})
         ''', (
             id_tienda,
             id_vendedor,
@@ -238,27 +326,25 @@ def registrar_venta():
 
         id_venta = cursor.lastrowid
 
-        for producto, cantidad, precio, costo, subtotal in productos:
-            stock_anterior = producto['stock']
-            stock_nuevo = stock_anterior - cantidad
+        for producto, cantidad, precio, costo, subtotal, stock_anterior, stock_nuevo in filas:
             db.execute('''
                 INSERT INTO detalle_ventas
                     (id_venta, id_producto, cantidad,
                      precio_venta_real, costo_unitario, sub_total)
                 VALUES (?, ?, ?, ?, ?, ?)
             ''', (id_venta, producto['id'], cantidad, precio, costo, subtotal))
-            db.execute('''
+            db.execute(f'''
                 UPDATE inventario
-                SET stock = ?, actualizado_en = CURRENT_TIMESTAMP
+                SET stock = ?, actualizado_en = {HORA_BOLIVIA}
                 WHERE id_tienda = ? AND id_producto = ?
             ''', (stock_nuevo, id_tienda, producto['id']))
-            db.execute('''
+            db.execute(f'''
                 INSERT INTO kardex
                     (id_tienda, id_producto, id_usuario, tipo_movimiento,
                      motivo, referencia_id, cantidad, stock_anterior,
                      stock_nuevo, costo_unitario, costo_promedio_anterior,
-                     costo_promedio_nuevo)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                     costo_promedio_nuevo, fecha)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, {HORA_BOLIVIA})
             ''', (id_tienda, producto['id'], id_vendedor, 'venta', 'venta',
                   id_venta, cantidad, stock_anterior, stock_nuevo, costo,
                   costo, costo))
@@ -267,8 +353,8 @@ def registrar_venta():
         return jsonify({
             'mensaje': 'Venta registrada correctamente',
             'id_venta': id_venta,
-            'subtotal': subtotal_venta,
-            'recargo': recargo,
+            'subtotal': total_base,
+            'descuento': descuento,
             'con_factura': con_factura,
             'total': total
         }), 201
@@ -469,17 +555,18 @@ def registrar_devolucion():
             total_devolucion = round(total_devolucion + sub, 2)
             items.append((original, cantidad, sub))
 
-        # Si la venta original fue con factura, se devuelve tambien el recargo.
+        # Se devuelve exactamente lo que se cobro: el precio real de cada
+        # linea ya trae la rebaja del 5% si la venta fue sin factura (el
+        # precio de venta ya incluye la factura, no hay recargo que
+        # devolver). La devolucion conserva la marca de factura original.
         con_factura = int(float(venta['con_factura']))
-        if con_factura == 1:
-            total_devolucion = round(total_devolucion * 1.13, 2)
 
-        cursor = db.execute('''
+        cursor = db.execute(f'''
             INSERT INTO ventas (
                 id_tienda, id_vendedor, nombre_cliente, tipo,
-                id_venta_origen, total, forma_pago, con_factura
+                id_venta_origen, total, forma_pago, con_factura, fecha
             )
-            VALUES (?, ?, ?, 'devolucion', ?, ?, ?, ?)
+            VALUES (?, ?, ?, 'devolucion', ?, ?, ?, ?, {HORA_BOLIVIA})
         ''', (
             venta['id_tienda'],
             session['usuario_id'],
@@ -517,26 +604,28 @@ def registrar_devolucion():
             stock_anterior = float(fila['stock']) if fila else 0.0
             stock_nuevo = stock_anterior + cantidad
             if fila is None:
-                db.execute('''
-                    INSERT INTO inventario (id_tienda, id_producto, stock)
-                    VALUES (?, ?, ?)
+                db.execute(f'''
+                    INSERT INTO inventario
+                        (id_tienda, id_producto, stock, actualizado_en)
+                    VALUES (?, ?, ?, {HORA_BOLIVIA})
                 ''', (venta['id_tienda'], original['id_producto'], stock_nuevo))
             else:
-                db.execute('''
+                db.execute(f'''
                     UPDATE inventario
-                    SET stock = ?, actualizado_en = CURRENT_TIMESTAMP
+                    SET stock = ?, actualizado_en = {HORA_BOLIVIA}
                     WHERE id_tienda = ? AND id_producto = ?
                 ''', (stock_nuevo, venta['id_tienda'], original['id_producto']))
 
             # Kardex: la devolucion entra al inventario
-            db.execute('''
+            db.execute(f'''
                 INSERT INTO kardex (
                     id_tienda, id_producto, id_usuario, tipo_movimiento,
                     motivo, referencia_id, cantidad, stock_anterior,
                     stock_nuevo, costo_unitario, costo_promedio_anterior,
-                    costo_promedio_nuevo
+                    costo_promedio_nuevo, fecha
                 )
-                VALUES (?, ?, ?, 'devolucion', ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, 'devolucion', ?, ?, ?, ?, ?, ?, ?, ?,
+                        {HORA_BOLIVIA})
             ''', (
                 venta['id_tienda'],
                 original['id_producto'],
