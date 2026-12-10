@@ -471,7 +471,7 @@ export default function VentasVendedores() {
                 <p className="text-xs text-slate-400">Factura</p>
                 <p className="font-semibold text-slate-100">
                   {Number(ventaDetalle.venta.con_factura) === 1
-                    ? 'Con factura (+13%)'
+                    ? 'Con factura'
                     : 'Sin factura'}
                 </p>
               </div>

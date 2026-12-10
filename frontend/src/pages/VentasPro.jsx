@@ -179,17 +179,23 @@ export default function VentasPro() {
     setErrorPrecioEdicion('');
   };
 
-  // Cálculos de venta
+  // Cálculos de venta: el precio de venta ya ES el precio con factura.
+  // Sin factura se rebaja el 5% del precio efectivo (de lista o el
+  // ajustado por el vendedor). La rebaja se redondea por unidad, igual
+  // que en el backend, para que el total coincida al centavo.
   const subtotal = carrito.reduce(
     (acc, item) => acc + item.precio * item.cantidad,
     0
   );
 
-  const impuesto = subtotal * 0.13;
+  const totalSinFactura = carrito.reduce(
+    (acc, item) =>
+      acc + (Math.round(item.precio * 0.95 * 100) / 100) * item.cantidad,
+    0
+  );
+  const descuentoSinFactura = Math.max(0, subtotal - totalSinFactura);
 
-  const total = subtotal + impuesto;
-
-  const totalActual = conFactura ? total : subtotal;
+  const totalActual = conFactura ? subtotal : totalSinFactura;
 
   const monto = Number(montoPagado);
 
@@ -201,7 +207,9 @@ export default function VentasPro() {
 
   const procesarVenta = async (e, emitirFactura) => {
     e.preventDefault();
-    const totalAPagar = emitirFactura ? total : subtotal;
+    // Con factura se cobra el precio de venta (o el ajustado); sin
+    // factura ese mismo precio con la rebaja del 5%.
+    const totalAPagar = emitirFactura ? subtotal : totalSinFactura;
     if (guardando) return;
     if (carrito.length === 0) {
       setError('El carrito está vacío');
@@ -511,27 +519,25 @@ export default function VentasPro() {
         <div className="px-4 py-2.5 border-t border-slate-100 bg-slate-300 space-y-2 shrink-0">
           
           <div className="space-y-0.5 text-xs text-slate-600">
-
-            
             <div className="flex justify-between">
-              <span>Subtotal:</span>
+              <span>Subtotal (precio de venta):</span>
               <span>Bs {subtotal.toFixed(2)}</span>
             </div>
 
             <div className="flex justify-between">
-              <span>Recargo calculado (13%):</span>
-              <span>Bs {impuesto.toFixed(2)}</span>
+              <span>Rebaja sin factura (5%):</span>
+              <span className="font-semibold text-emerald-700">
+                -Bs {descuentoSinFactura.toFixed(2)}
+              </span>
             </div>
-            
+
             <div className="flex justify-between text-sm font-bold text-slate-900 pt-1 border-t border-slate-900">
-              
-              <span>Total sin factura:</span>
-              <span className="text-red-600">${subtotal.toFixed(2)}</span>
-            </div>
-            <div className="flex justify-between text-sm font-bold text-slate-900 pt-1 border-t border-slate-900">
-              
               <span>Total con factura:</span>
-              <span className="text-blue-600">${total.toFixed(2)}</span>
+              <span className="text-blue-600">${subtotal.toFixed(2)}</span>
+            </div>
+            <div className="flex justify-between text-sm font-bold text-slate-900 pt-1 border-t border-slate-900">
+              <span>Total sin factura:</span>
+              <span className="text-red-600">${totalSinFactura.toFixed(2)}</span>
             </div>
           </div>
 

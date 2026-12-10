@@ -251,16 +251,18 @@ def registrar_venta():
             productos[id_producto] = producto
 
         # 2) Cada linea con su precio: el de lista o el negociado por el
-        #    vendedor. Regla del negocio: NUNCA menor al precio de venta.
+        #    vendedor (NUNCA menor al precio de venta). El precio de venta
+        #    ya es CON FACTURA: sin factura se rebaja el 5% del precio.
         stocks = {}
         filas = []
         total = 0.0
+        total_base = 0.0
         for (id_producto, precio_pedido), cantidad in lineas.items():
             producto = productos[id_producto]
             precio_lista = float(producto['precio_venta'])
 
             if precio_pedido is None:
-                precio = precio_lista
+                precio_base = precio_lista
             elif precio_pedido < precio_lista:
                 raise ValueError(
                     f"No se puede vender {producto['nombre']} por debajo "
@@ -268,11 +270,21 @@ def registrar_venta():
                     f"Precio indicado: ${precio_pedido:g}"
                 )
             else:
-                precio = precio_pedido
+                precio_base = precio_pedido
+
+            # Sin factura: 5% de rebaja sobre el precio (de lista o del
+            # ajustado por el vendedor, que siempre queda en ganancia).
+            # Con factura: el precio tal cual (ya lo incluye).
+            if con_factura:
+                precio = precio_base
+            else:
+                precio = round(precio_base * 0.95, 2)
 
             costo = float(producto['costo_promedio'] or 0)
             subtotal = round(cantidad * precio, 2)
+            subtotal_base = round(cantidad * precio_base, 2)
             total = round(total + subtotal, 2)
+            total_base = round(total_base + subtotal_base, 2)
 
             # Saldos encadenados: dos lineas del mismo producto restan una
             # tras otra en el kardex.
@@ -287,11 +299,10 @@ def registrar_venta():
                  stock_anterior, stock_nuevo)
             )
 
-        subtotal_venta = round(total, 2)
-
-        recargo = round(subtotal_venta * 0.13, 2) if con_factura else 0.0
-
-        total = round(subtotal_venta + recargo, 2)
+        # Ya no hay recargo de factura: el precio de venta ya lo incluye.
+        # Sin factura el 5% ya se desconto linea por linea.
+        total = round(total, 2)
+        descuento = round(total_base - total, 2)
 
         cursor = db.execute(f'''
             INSERT INTO ventas (
@@ -342,8 +353,8 @@ def registrar_venta():
         return jsonify({
             'mensaje': 'Venta registrada correctamente',
             'id_venta': id_venta,
-            'subtotal': subtotal_venta,
-            'recargo': recargo,
+            'subtotal': total_base,
+            'descuento': descuento,
             'con_factura': con_factura,
             'total': total
         }), 201
@@ -544,10 +555,11 @@ def registrar_devolucion():
             total_devolucion = round(total_devolucion + sub, 2)
             items.append((original, cantidad, sub))
 
-        # Si la venta original fue con factura, se devuelve tambien el recargo.
+        # Se devuelve exactamente lo que se cobro: el precio real de cada
+        # linea ya trae la rebaja del 5% si la venta fue sin factura (el
+        # precio de venta ya incluye la factura, no hay recargo que
+        # devolver). La devolucion conserva la marca de factura original.
         con_factura = int(float(venta['con_factura']))
-        if con_factura == 1:
-            total_devolucion = round(total_devolucion * 1.13, 2)
 
         cursor = db.execute(f'''
             INSERT INTO ventas (

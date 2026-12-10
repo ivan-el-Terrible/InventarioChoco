@@ -81,10 +81,9 @@ export default function DevolucionPro() {
     (acc, item) => acc + (cantidades[item.id_detalle] || 0) * Number(item.precio_venta_real || 0),
     0
   );
-  const recargo = venta && Number(venta.con_factura) === 1
-    ? subtotalADevolver * 0.13
-    : 0;
-  const totalADevolver = subtotalADevolver + recargo;
+  // Se devuelve exactamente lo cobrado: el precio real de cada linea ya
+  // trae la rebaja del 5% si la venta fue sin factura (no hay recargo).
+  const totalADevolver = subtotalADevolver;
   const cantidadItems = items.reduce(
     (acc, item) => acc + (cantidades[item.id_detalle] || 0), 0
   );
@@ -345,12 +344,6 @@ export default function DevolucionPro() {
               <span>Subtotal a devolver:</span>
               <span>Bs {subtotalADevolver.toFixed(2)}</span>
             </div>
-            {recargo > 0 && (
-              <div className="flex justify-between">
-                <span>Recargo de la factura (13%):</span>
-                <span>Bs {recargo.toFixed(2)}</span>
-              </div>
-            )}
             <div className="flex justify-between text-sm font-bold text-slate-900 pt-1 border-t border-slate-900">
               <span>Total a devolver:</span>
               <span className="text-red-600">Bs {totalADevolver.toFixed(2)}</span>
