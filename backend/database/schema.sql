@@ -21,7 +21,7 @@ CREATE TABLE IF NOT EXISTS usuarios (
     rol TEXT NOT NULL DEFAULT 'vendedor' CHECK (rol IN ('admin','vendedor')),
     id_tienda INTEGER REFERENCES tiendas(id),
     activo INTEGER NOT NULL DEFAULT 1 CHECK (activo IN (0,1)),
-    fecha_creacion TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    fecha_creacion TEXT NOT NULL DEFAULT (datetime('now', '-4 hours')),
     CHECK ((rol = 'admin' AND id_tienda IS NULL) OR (rol = 'vendedor' AND id_tienda IS NOT NULL))
 );
 
@@ -37,7 +37,7 @@ CREATE TABLE IF NOT EXISTS productos (
     proveedor TEXT,
     telefono_proveedor TEXT,
     activo INTEGER NOT NULL DEFAULT 1 CHECK (activo IN (0,1)),
-    fecha TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    fecha TEXT NOT NULL DEFAULT (datetime('now', '-4 hours'))
 );
 
 -- Indices reales de Turso (busqueda por codigo y cod_origen).
@@ -56,7 +56,7 @@ CREATE TABLE IF NOT EXISTS inventario (
     precio_compra NUMERIC NOT NULL DEFAULT 0 CHECK (precio_compra >= 0),
     costo_promedio NUMERIC NOT NULL DEFAULT 0 CHECK (costo_promedio >= 0),
     precio_venta NUMERIC NOT NULL DEFAULT 0 CHECK (precio_venta >= 0),
-    actualizado_en TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    actualizado_en TEXT NOT NULL DEFAULT (datetime('now', '-4 hours')),
     UNIQUE (id_tienda, id_producto)
 );
 
@@ -71,7 +71,7 @@ CREATE TABLE IF NOT EXISTS ventas (
     forma_pago TEXT,
     con_factura INTEGER NOT NULL DEFAULT 0 CHECK (con_factura IN (0,1)),
     estado TEXT NOT NULL DEFAULT 'completada' CHECK (estado IN ('completada','anulada')),
-    fecha TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    fecha TEXT NOT NULL DEFAULT (datetime('now', '-4 hours')),
     CHECK ((tipo = 'venta' AND id_venta_origen IS NULL)
         OR (tipo = 'devolucion' AND id_venta_origen IS NOT NULL))
 );
@@ -93,7 +93,7 @@ CREATE TABLE IF NOT EXISTS kardex (
     id_tienda INTEGER NOT NULL REFERENCES tiendas(id),
     id_producto INTEGER NOT NULL REFERENCES productos(id),
     id_usuario INTEGER REFERENCES usuarios(id),
-    fecha TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    fecha TEXT NOT NULL DEFAULT (datetime('now', '-4 hours')),
     tipo_movimiento TEXT NOT NULL CHECK (tipo_movimiento IN (
         'compra','venta','devolucion','ajuste_entrada','ajuste_salida',
         'traspaso_entrada','traspaso_salida','carga_inicial'
@@ -112,7 +112,7 @@ CREATE TABLE IF NOT EXISTS gastos (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     id_tienda INTEGER NOT NULL REFERENCES tiendas(id),
     id_usuario INTEGER NOT NULL REFERENCES usuarios(id),
-    fecha TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    fecha TEXT NOT NULL DEFAULT (datetime('now', '-4 hours')),
     concepto TEXT NOT NULL,
     descripcion TEXT,
     monto NUMERIC NOT NULL CHECK (monto > 0),

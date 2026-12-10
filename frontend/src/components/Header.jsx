@@ -87,18 +87,18 @@ export default function Header({ usuario, onMenu }) {
   };
 
   return (
-    <header className="sticky top-0 z-20 flex h-16 items-center gap-3 border-b border-slate-700 bg-[#1E293B] px-4 backdrop-blur md:px-6">
+    <header className="sticky top-0 z-20 flex h-16 items-center gap-2 border-b border-slate-700 bg-[#1E293B] px-3 backdrop-blur sm:gap-3 sm:px-4 md:px-6">
 
       <button
         onClick={onMenu}
         aria-label="Abrir menú"
-        className="rounded-lg p-2 text-slate-300 hover:bg-slate-700 lg:hidden"
+        className="shrink-0 rounded-lg p-2 text-slate-300 hover:bg-slate-700 lg:hidden"
       >
         <Menu size={22} />
       </button>
 
-      {/* BUSCADOR GLOBAL */}
-      <div className="relative hidden max-w-md flex-1 sm:block">
+      {/* BUSCADOR GLOBAL: visible en cualquier tamaño de pantalla */}
+      <div className="relative min-w-0 flex-1 sm:max-w-md">
 
         <form
           onSubmit={(e) => {
@@ -194,7 +194,7 @@ export default function Header({ usuario, onMenu }) {
       </div>
 
       {/* USUARIO Y NOTIFICACIONES */}
-      <div className="ml-auto flex items-center gap-3">
+      <div className="ml-auto flex shrink-0 items-center gap-2 sm:gap-3">
 
         <button
           aria-label="Notificaciones"

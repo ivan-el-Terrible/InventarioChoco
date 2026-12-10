@@ -192,6 +192,17 @@ def url_turso():
     return os.environ.get('TURSO_DATABASE_URL', '').strip()
 
 
+# Hora de Bolivia (America/La_Paz): UTC-4 fijo, sin horario de verano.
+# SQLite y Turso devuelven SIEMPRE la hora UTC en CURRENT_TIMESTAMP y
+# datetime('now'), sin importar en que region este el servidor (Brasil):
+# la region solo decide donde vive fisicamente la base. Para que los
+# registros queden con la hora boliviana real, TODA escritura de fechas
+# usa HORA_BOLIVIA y toda comparacion contra "ahora" parte de
+# DESFASE_BOLIVIA.
+DESFASE_BOLIVIA = '-4 hours'
+HORA_BOLIVIA = f"datetime('now', '{DESFASE_BOLIVIA}')"
+
+
 def credenciales_nube():
     """(url, token) de Turso si estan completas; None si no hay nube configurada."""
     url = url_turso()

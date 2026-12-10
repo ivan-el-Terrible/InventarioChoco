@@ -88,6 +88,38 @@ export default function App() {
     iniciarAplicacion();
   }, []);
 
+  // Menú móvil: se cierra con Escape, solo al pasar a escritorio y, mientras
+  // está abierto, el fondo no se desplaza (nada queda "detrás" moviéndose).
+  useEffect(() => {
+    if (!menuAbierto) return;
+
+    const escritorio = window.matchMedia('(min-width: 1024px)');
+    if (escritorio.matches) {
+      // En escritorio el sidebar siempre está visible: el menú no aplica.
+      setMenuAbierto(false);
+      return;
+    }
+
+    const overflowAnterior = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
+    const alPulsarTecla = (e) => {
+      if (e.key === 'Escape') setMenuAbierto(false);
+    };
+    const alCambiarTamano = (e) => {
+      if (e.matches) setMenuAbierto(false);
+    };
+
+    window.addEventListener('keydown', alPulsarTecla);
+    escritorio.addEventListener('change', alCambiarTamano);
+
+    return () => {
+      document.body.style.overflow = overflowAnterior;
+      window.removeEventListener('keydown', alPulsarTecla);
+      escritorio.removeEventListener('change', alCambiarTamano);
+    };
+  }, [menuAbierto]);
+
   const configuracionTerminada = () => {
     setRequiereConfiguracion(false);
     setUsuarioActual(null);
@@ -153,7 +185,7 @@ export default function App() {
           onLogout={cerrarSesion}
         />
 
-        <main className="app-content overflow-x-hidden">
+        <main className="app-content overflow-x-clip">
           <Header
             usuario={usuarioActual}
             onMenu={() => setMenuAbierto(true)}

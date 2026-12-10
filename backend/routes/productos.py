@@ -3,8 +3,14 @@ from auth import roles_permitidos
 
 from flask import Blueprint, request, jsonify, session
 from database.database import (
-    get_db, tienda_actual, tienda_param, tiendas_activas, invalidar_cache_tiendas
+    get_db, tienda_actual, tienda_param, tiendas_activas, invalidar_cache_tiendas,
+    HORA_BOLIVIA, DESFASE_BOLIVIA
 )
+
+# La purga automatica conserva las ventas 3 meses: mientras exista una
+# venta que referencie al producto, las claves foraneas (siempre activas)
+# impiden su borrado fisico. Se reutiliza la misma constante.
+from routes.mantenimiento import MESES_PODA
 
 
 productos_bp = Blueprint("productos", __name__)
@@ -334,7 +340,7 @@ def crear_producto():
         cod_origen = data.get("cod_origen", data.get("codOrigi"))
         categoria = data.get("categoria", data.get("tipo"))
 
-        cursor = db.execute("""
+        cursor = db.execute(f"""
             INSERT INTO productos (
                 cod_origen,
                 codigo,
@@ -344,9 +350,10 @@ def crear_producto():
                 marca,
                 unidad,
                 proveedor,
-                telefono_proveedor
+                telefono_proveedor,
+                fecha
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, {HORA_BOLIVIA})
             """, (
             _texto(cod_origen),
             _texto(data.get("codigo")),
@@ -369,15 +376,15 @@ def crear_producto():
             )
 
         # Stock y precios iniciales de la tienda actual.
-        db.execute("""
+        db.execute(f"""
             INSERT INTO inventario
                 (id_tienda, id_producto, stock, precio_compra,
-                 costo_promedio, precio_venta)
-            VALUES (?, ?, ?, ?, ?, ?)
+                 costo_promedio, precio_venta, actualizado_en)
+            VALUES (?, ?, ?, ?, ?, ?, {HORA_BOLIVIA})
         """, (id_tienda, producto_id, stock_inicial, precio_compra,
               precio_compra, precio_venta))
 
-        db.execute("""
+        db.execute(f"""
             INSERT INTO kardex (
                 id_tienda,
                 id_producto,
@@ -390,9 +397,10 @@ def crear_producto():
                 stock_nuevo,
                 costo_unitario,
                 costo_promedio_anterior,
-                costo_promedio_nuevo
+                costo_promedio_nuevo,
+                fecha
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, {HORA_BOLIVIA})
             """, (
                 id_tienda,
                 producto_id,
@@ -510,11 +518,11 @@ def registrar_entrada(id_producto):
         precio_venta = _precio_venta_referencia(db, id_producto, id_tienda)
 
         if inventario is None:
-            db.execute("""
+            db.execute(f"""
                 INSERT INTO inventario
                     (id_tienda, id_producto, stock, precio_compra,
-                     costo_promedio, precio_venta)
-                VALUES (?, ?, ?, ?, ?, ?)
+                     costo_promedio, precio_venta, actualizado_en)
+                VALUES (?, ?, ?, ?, ?, ?, {HORA_BOLIVIA})
             """, (id_tienda, id_producto, stock_nuevo, costo_unitario,
                   costo_promedio_nuevo, precio_venta))
         else:
@@ -523,13 +531,13 @@ def registrar_entrada(id_producto):
             # tienda principal para que nunca aparezca en 0.
             precio_actual = float(inventario["precio_venta"] or 0)
             if precio_actual <= 0 and precio_venta > 0:
-                db.execute("""
+                db.execute(f"""
                     UPDATE inventario
                     SET stock = ?,
                         precio_compra = ?,
                         costo_promedio = ?,
                         precio_venta = ?,
-                        actualizado_en = CURRENT_TIMESTAMP
+                        actualizado_en = {HORA_BOLIVIA}
                     WHERE id_tienda = ? AND id_producto = ?
                 """, (
                     stock_nuevo,
@@ -540,12 +548,12 @@ def registrar_entrada(id_producto):
                     id_producto
                 ))
             else:
-                db.execute("""
+                db.execute(f"""
                     UPDATE inventario
                     SET stock = ?,
                         precio_compra = ?,
                         costo_promedio = ?,
-                        actualizado_en = CURRENT_TIMESTAMP
+                        actualizado_en = {HORA_BOLIVIA}
                     WHERE id_tienda = ? AND id_producto = ?
                 """, (
                     stock_nuevo,
@@ -556,7 +564,7 @@ def registrar_entrada(id_producto):
                 ))
 
         # Registrar movimiento de entrada en Kardex
-        cursor = db.execute("""
+        cursor = db.execute(f"""
             INSERT INTO kardex (
                 id_tienda,
                 id_producto,
@@ -569,9 +577,10 @@ def registrar_entrada(id_producto):
                 stock_nuevo,
                 costo_unitario,
                 costo_promedio_anterior,
-                costo_promedio_nuevo
+                costo_promedio_nuevo,
+                fecha
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, {HORA_BOLIVIA})
         """, (
             id_tienda,
             id_producto,
@@ -667,17 +676,17 @@ def actualizar_precio_venta(id_producto):
         precio_anterior = 0 if inventario is None else inventario["precio_venta"]
 
         if inventario is None:
-            db.execute("""
+            db.execute(f"""
                 INSERT INTO inventario
                     (id_tienda, id_producto, stock, precio_compra,
-                     costo_promedio, precio_venta)
-                VALUES (?, ?, 0, 0, 0, ?)
+                     costo_promedio, precio_venta, actualizado_en)
+                VALUES (?, ?, 0, 0, 0, ?, {HORA_BOLIVIA})
             """, (id_tienda, id_producto, precio_venta))
         else:
-            db.execute("""
+            db.execute(f"""
                 UPDATE inventario
                 SET precio_venta = ?,
-                    actualizado_en = CURRENT_TIMESTAMP
+                    actualizado_en = {HORA_BOLIVIA}
                 WHERE id_tienda = ? AND id_producto = ?
             """, (
                 precio_venta,
@@ -788,3 +797,444 @@ def _texto(valor):
         return None
     texto = str(valor).strip()
     return texto or None
+
+
+# ==========================================
+# ELIMINAR PRODUCTO (borrado fisico, manual y con aviso)
+#
+# Solo el admin puede borrar, y solo si:
+#   1. Su stock es 0 en TODAS las tiendas hace mas de 1 mes (el reloj
+#      parte del ultimo movimiento de stock en cualquier tienda).
+#   2. Ya no quedan ventas que lo referencien: las claves foraneas,
+#      siempre activas, lo impiden hasta que la purga automatica
+#      elimine esas ventas pasados los 3 meses.
+# El sistema nunca borra solo: muestra si se puede o no (y por que) y
+# el admin decide.
+# ==========================================
+
+MESES_SIN_STOCK = 1
+
+
+def _evaluar_eliminacion(db, producto):
+    """(puede, bloqueos, fecha_eliminable) para borrar un producto.
+
+    La misma evaluacion alimenta el aviso (GET estado-eliminacion) y la
+    revalidacion dentro de la transaccion del DELETE.
+    """
+    id_producto = producto["id"]
+    bloqueos = []
+    fecha_eliminable = None
+
+    # 1) Que no le quede stock en ninguna tienda.
+    con_stock = db.execute("""
+        SELECT t.nombre AS tienda, i.stock
+        FROM inventario i
+        INNER JOIN tiendas t ON t.id = i.id_tienda
+        WHERE i.id_producto = ? AND i.stock > 0
+        ORDER BY i.id_tienda
+    """, (id_producto,)).fetchall()
+    if con_stock:
+        detalle = ", ".join(
+            f"{int(fila['stock']):g} en {fila['tienda']}" for fila in con_stock
+        )
+        bloqueos.append({
+            "tipo": "stock",
+            "mensaje": (
+                f"Tiene stock en: {detalle}. "
+                "Debe estar en 0 en todas las tiendas."
+            )
+        })
+
+    # 2) Mas de 1 mes sin existencias. El reloj parte del ultimo cambio
+    #    de stock (kardex). Si el kardex ya fue purgado se usa la ultima
+    #    actualizacion del inventario y, por ultimo, la fecha de alta.
+    ultimo_movimiento = db.execute(
+        "SELECT MAX(fecha) FROM kardex WHERE id_producto = ?",
+        (id_producto,)
+    ).fetchone()[0]
+    ultima_actualizacion = db.execute(
+        "SELECT MAX(actualizado_en) FROM inventario WHERE id_producto = ?",
+        (id_producto,)
+    ).fetchone()[0]
+    referencia = (
+        ultimo_movimiento or ultima_actualizacion or producto["fecha"]
+    )
+
+    corte = db.execute(
+        "SELECT datetime('now', ?, ?)",
+        (DESFASE_BOLIVIA, f"-{MESES_SIN_STOCK} month")
+    ).fetchone()[0]
+    if referencia >= corte:
+        disponible = db.execute(
+            "SELECT datetime(?, ?)",
+            (referencia, f"+{MESES_SIN_STOCK} month")
+        ).fetchone()[0]
+        bloqueos.append({
+            "tipo": "tiempo",
+            "mensaje": (
+                "Su stock lleva en 0 menos de 1 mes "
+                f"(ultima actividad: {referencia}). "
+                f"Podra eliminarse a partir del {disponible}."
+            )
+        })
+        fecha_eliminable = disponible
+
+    # 3) Ventas que lo referencian: mientras existan, la clave foranea
+    #    detalle_ventas.id_producto impide el borrado fisico. La purga
+    #    automatica las elimina pasados los 3 meses.
+    ultima_venta = db.execute("""
+        SELECT MAX(v.fecha)
+        FROM ventas v
+        INNER JOIN detalle_ventas d ON d.id_venta = v.id
+        WHERE d.id_producto = ?
+    """, (id_producto,)).fetchone()[0]
+    if ultima_venta:
+        disponible = db.execute(
+            "SELECT datetime(?, ?)", (ultima_venta, f"+{MESES_PODA} months")
+        ).fetchone()[0]
+        bloqueos.append({
+            "tipo": "ventas",
+            "mensaje": (
+                f"Tiene ventas que lo referencian (la ultima: {ultima_venta}). "
+                f"Podra eliminarse a partir del {disponible}, cuando el "
+                "mantenimiento haya purgado esas ventas."
+            )
+        })
+        if fecha_eliminable is None or disponible > fecha_eliminable:
+            fecha_eliminable = disponible
+
+    return (not bloqueos, bloqueos, fecha_eliminable)
+
+
+@productos_bp.route(
+    "/productos/<int:id_producto>/estado-eliminacion", methods=["GET"]
+)
+@roles_permitidos("admin")
+def estado_eliminacion(id_producto):
+    """Aviso de si el producto puede o no eliminarse (y por que)."""
+    db = get_db()
+    try:
+        producto = db.execute(
+            "SELECT id, nombre, fecha FROM productos WHERE id = ?",
+            (id_producto,)
+        ).fetchone()
+        if producto is None:
+            return jsonify({"error": "Producto no encontrado"}), 404
+
+        puede, bloqueos, fecha_eliminable = _evaluar_eliminacion(
+            db, producto
+        )
+
+        # Stock del producto en cada tienda, para mostrar el detalle.
+        tiendas = db.execute("""
+            SELECT t.id AS id_tienda, t.nombre AS tienda,
+                   COALESCE(i.stock, 0) AS stock
+            FROM tiendas t
+            LEFT JOIN inventario i
+                ON i.id_tienda = t.id AND i.id_producto = ?
+            ORDER BY t.id
+        """, (id_producto,)).fetchall()
+
+        return jsonify({
+            "id_producto": id_producto,
+            "nombre": producto["nombre"],
+            "puede_eliminar": puede,
+            "bloqueos": bloqueos,
+            "fecha_eliminable": fecha_eliminable,
+            "tiendas": [dict(fila) for fila in tiendas]
+        }), 200
+    finally:
+        db.close()
+
+
+@productos_bp.route("/productos/<int:id_producto>", methods=["DELETE"])
+@roles_permitidos("admin")
+def eliminar_producto(id_producto):
+    """Borrado FISICO del producto (manual, con aviso previo).
+
+    Revalida las reglas dentro de la transaccion: si el stock cambio
+    desde que el admin abrio el aviso, se rechaza. Al borrar se
+    eliminan tambien sus filas de inventario y su historial de kardex
+    (exigido por las claves foraneas y coherente con la purga de 3
+    meses que ya descarta ese historial).
+    """
+    db = get_db()
+    try:
+        db.execute("BEGIN IMMEDIATE")
+        producto = db.execute(
+            "SELECT id, nombre, fecha FROM productos WHERE id = ?",
+            (id_producto,)
+        ).fetchone()
+        if producto is None:
+            db.rollback()
+            return jsonify({"error": "Producto no encontrado"}), 404
+
+        puede, bloqueos, _ = _evaluar_eliminacion(db, producto)
+        if not puede:
+            db.rollback()
+            return jsonify({
+                "error": "El producto ya no cumple las reglas de eliminacion",
+                "bloqueos": bloqueos
+            }), 409
+
+        # Orden respetando las claves foraneas (siempre activas).
+        db.execute(
+            "DELETE FROM kardex WHERE id_producto = ?", (id_producto,)
+        )
+        db.execute(
+            "DELETE FROM inventario WHERE id_producto = ?", (id_producto,)
+        )
+        db.execute("DELETE FROM productos WHERE id = ?", (id_producto,))
+        db.commit()
+
+        return jsonify({
+            "mensaje": "Producto eliminado correctamente",
+            "id": id_producto,
+            "nombre": producto["nombre"]
+        }), 200
+    except Exception:
+        db.rollback()
+        return jsonify({"error": "No se pudo eliminar el producto"}), 500
+    finally:
+        db.close()
+
+
+# ==========================================
+# TRASPASO DE PRODUCTO ENTRE TIENDAS
+# ==========================================
+
+@productos_bp.route(
+    "/productos/<int:id_producto>/tiendas", methods=["GET"]
+)
+@roles_permitidos("admin")
+def stock_por_tienda(id_producto):
+    """Stock del producto en cada tienda activa (para el traspaso)."""
+    db = get_db()
+    try:
+        producto = db.execute(
+            "SELECT id, nombre FROM productos WHERE id = ?", (id_producto,)
+        ).fetchone()
+        if producto is None:
+            return jsonify({"error": "Producto no encontrado"}), 404
+
+        filas = db.execute("""
+            SELECT t.id AS id_tienda, t.nombre,
+                   COALESCE(i.stock, 0) AS stock,
+                   COALESCE(i.precio_venta, 0) AS precio_venta
+            FROM tiendas t
+            LEFT JOIN inventario i
+                ON i.id_tienda = t.id AND i.id_producto = ?
+            WHERE t.activo = 1
+            ORDER BY t.id
+        """, (id_producto,)).fetchall()
+
+        return jsonify({
+            "id_producto": id_producto,
+            "nombre": producto["nombre"],
+            "tiendas": [dict(fila) for fila in filas]
+        }), 200
+    finally:
+        db.close()
+
+
+@productos_bp.route("/productos/<int:id_producto>/traspaso", methods=["POST"])
+@roles_permitidos("admin")
+def registrar_traspaso(id_producto):
+    """Mueve unidades de un producto de una tienda a otra.
+
+    NO es una venta: no se tocan ventas/detalle_ventas, por lo que el
+    dashboard y las ventas por producto no lo cuentan. El movimiento se
+    refleja en el kardex con traspaso_salida en la tienda de origen y
+    traspaso_entrada en la de destino, enlazadas por referencia_id.
+    """
+    data = request.get_json(silent=True) or {}
+
+    try:
+        cantidad = float(data.get("cantidad"))
+        id_origen = int(data.get("id_tienda_origen"))
+        id_destino = int(data.get("id_tienda_destino"))
+    except (TypeError, ValueError):
+        return jsonify({
+            "error": "Envia una cantidad y ambas tiendas validas"
+        }), 400
+
+    if not cantidad.is_integer() or cantidad <= 0:
+        return jsonify({
+            "error": "La cantidad debe ser un entero mayor a cero"
+        }), 400
+
+    if id_origen == id_destino:
+        return jsonify({
+            "error": "La tienda de origen y destino deben ser distintas"
+        }), 400
+
+    db = get_db()
+    try:
+        # Ambas tiendas deben estar activas.
+        nombres = {
+            int(t["id"]): t["nombre"] for t in tiendas_activas(db)
+        }
+        if id_origen not in nombres or id_destino not in nombres:
+            return jsonify({
+                "error": "La tienda no existe o esta inactiva"
+            }), 404
+
+        db.execute("BEGIN IMMEDIATE")
+
+        producto = db.execute(
+            "SELECT id, nombre FROM productos WHERE id = ?",
+            (id_producto,)
+        ).fetchone()
+        if producto is None:
+            db.rollback()
+            return jsonify({"error": "Producto no encontrado"}), 404
+
+        inv_origen = db.execute("""
+            SELECT stock, precio_compra, costo_promedio, precio_venta
+            FROM inventario
+            WHERE id_tienda = ? AND id_producto = ?
+        """, (id_origen, id_producto)).fetchone()
+
+        if inv_origen is None:
+            stock_origen = 0.0
+            precio_compra = 0.0
+            costo_promedio = 0.0
+            precio_venta_origen = 0.0
+        else:
+            stock_origen = float(inv_origen["stock"])
+            precio_compra = float(inv_origen["precio_compra"] or 0)
+            costo_promedio = float(inv_origen["costo_promedio"] or 0)
+            precio_venta_origen = float(inv_origen["precio_venta"] or 0)
+
+        if stock_origen < cantidad:
+            db.rollback()
+            return jsonify({
+                "error": (
+                    f"Stock insuficiente en {nombres[id_origen]}. "
+                    f"Disponible: {stock_origen:g}"
+                )
+            }), 400
+
+        inv_destino = db.execute("""
+            SELECT stock, costo_promedio, precio_venta
+            FROM inventario
+            WHERE id_tienda = ? AND id_producto = ?
+        """, (id_destino, id_producto)).fetchone()
+
+        if inv_destino is None:
+            stock_destino = 0.0
+            costo_destino = 0.0
+            precio_destino = 0.0
+        else:
+            stock_destino = float(inv_destino["stock"])
+            costo_destino = float(inv_destino["costo_promedio"] or 0)
+            precio_destino = float(inv_destino["precio_venta"] or 0)
+
+        stock_origen_nuevo = stock_origen - cantidad
+        stock_destino_nuevo = stock_destino + cantidad
+
+        # El destino hereda el costo promedio del origen (ponderado si ya
+        # tenia existencias). Su precio de venta solo se completa si no
+        # tenia uno propio.
+        if stock_destino <= 0:
+            costo_destino_nuevo = costo_promedio
+        else:
+            costo_destino_nuevo = (
+                (stock_destino * costo_destino)
+                + (cantidad * costo_promedio)
+            ) / stock_destino_nuevo
+
+        # 1) Salida en la tienda de origen.
+        db.execute(f"""
+            UPDATE inventario
+            SET stock = ?, actualizado_en = {HORA_BOLIVIA}
+            WHERE id_tienda = ? AND id_producto = ?
+        """, (stock_origen_nuevo, id_origen, id_producto))
+
+        # 2) Entrada en la tienda de destino (se crea la fila si el
+        #    producto llega por primera vez a esa tienda).
+        precio_destino_nuevo = (
+            precio_destino if precio_destino > 0 else precio_venta_origen
+        )
+        if inv_destino is None:
+            db.execute(f"""
+                INSERT INTO inventario
+                    (id_tienda, id_producto, stock, precio_compra,
+                     costo_promedio, precio_venta, actualizado_en)
+                VALUES (?, ?, ?, ?, ?, ?, {HORA_BOLIVIA})
+            """, (id_destino, id_producto, stock_destino_nuevo,
+                  precio_compra, costo_destino_nuevo, precio_destino_nuevo))
+        else:
+            db.execute(f"""
+                UPDATE inventario
+                SET stock = ?,
+                    costo_promedio = ?,
+                    precio_venta = ?,
+                    actualizado_en = {HORA_BOLIVIA}
+                WHERE id_tienda = ? AND id_producto = ?
+            """, (stock_destino_nuevo, costo_destino_nuevo,
+                  precio_destino_nuevo, id_destino, id_producto))
+
+        # 3) Kardex: salida en el origen y entrada en el destino, las dos
+        #    filas enlazadas por referencia_id. Nada pasa por
+        #    ventas/detalle_ventas: no cuenta como venta.
+        cursor_salida = db.execute(f"""
+            INSERT INTO kardex (
+                id_tienda, id_producto, id_usuario, tipo_movimiento,
+                motivo, referencia_id, cantidad, stock_anterior,
+                stock_nuevo, costo_unitario, costo_promedio_anterior,
+                costo_promedio_nuevo, fecha
+            )
+            VALUES (?, ?, ?, 'traspaso_salida', ?, NULL, ?, ?, ?, ?, ?, ?,
+                    {HORA_BOLIVIA})
+        """, (
+            id_origen, id_producto, session.get("usuario_id"),
+            f"Traspaso a {nombres[id_destino]}", cantidad,
+            stock_origen, stock_origen_nuevo, costo_promedio,
+            costo_promedio, costo_promedio
+        ))
+        id_salida = cursor_salida.lastrowid
+
+        cursor_entrada = db.execute(f"""
+            INSERT INTO kardex (
+                id_tienda, id_producto, id_usuario, tipo_movimiento,
+                motivo, referencia_id, cantidad, stock_anterior,
+                stock_nuevo, costo_unitario, costo_promedio_anterior,
+                costo_promedio_nuevo, fecha
+            )
+            VALUES (?, ?, ?, 'traspaso_entrada', ?, ?, ?, ?, ?, ?, ?, ?,
+                    {HORA_BOLIVIA})
+        """, (
+            id_destino, id_producto, session.get("usuario_id"),
+            f"Traspaso de {nombres[id_origen]}", id_salida, cantidad,
+            stock_destino, stock_destino_nuevo, costo_promedio,
+            costo_destino, costo_destino_nuevo
+        ))
+        id_entrada = cursor_entrada.lastrowid
+
+        # Enlace de vuelta: desde la salida se ve su entrada gemela.
+        db.execute(
+            "UPDATE kardex SET referencia_id = ? WHERE id = ?",
+            (id_entrada, id_salida)
+        )
+
+        db.commit()
+
+        return jsonify({
+            "mensaje": "Traspaso registrado correctamente",
+            "id_producto": id_producto,
+            "nombre": producto["nombre"],
+            "origen": nombres[id_origen],
+            "destino": nombres[id_destino],
+            "cantidad": cantidad,
+            "stock_origen_nuevo": stock_origen_nuevo,
+            "stock_destino_nuevo": stock_destino_nuevo,
+            "id_kardex_salida": id_salida,
+            "id_kardex_entrada": id_entrada
+        }), 201
+
+    except Exception:
+        db.rollback()
+        return jsonify({"error": "No se pudo registrar el traspaso"}), 500
+    finally:
+        db.close()

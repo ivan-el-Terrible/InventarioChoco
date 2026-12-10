@@ -69,12 +69,19 @@ export default function VentasPro() {
   const [ventaExitosa, setVentaExitosa] = useState(false);
   const [conFactura, setConFactura] = useState(true);
 
-  // Filtrar productos
-  const productosFiltrados = productos.filter(p =>
-    p.nombre.toLowerCase().includes(busqueda.toLowerCase()) ||
-    p.codigo.toLowerCase().includes(busqueda.toLowerCase()) ||
-    p.codOrigen.toLowerCase().includes(busqueda.toLowerCase())
-  );
+  // Filtrar productos y ordenar: primero los que tienen MAS stock y al
+  // final los que no tienen (agotados). Entre cantidades iguales se
+  // ordena alfabeticamente para que la lista no "salte" entre refrescos.
+  const productosFiltrados = productos
+    .filter(p =>
+      p.nombre.toLowerCase().includes(busqueda.toLowerCase()) ||
+      p.codigo.toLowerCase().includes(busqueda.toLowerCase()) ||
+      p.codOrigen.toLowerCase().includes(busqueda.toLowerCase())
+    )
+    .sort((a, b) => {
+      if (a.stock !== b.stock) return b.stock - a.stock;
+      return a.nombre.localeCompare(b.nombre, 'es');
+    });
 
   // Agregar producto al carrito
   const agregarAlCarrito = (producto) => {
@@ -208,8 +215,8 @@ export default function VentasPro() {
   /*de aqui para abajo es el codigo de la pagina de ventas, es decir el html y css de la pagina de ventas */
 
   return (
-    <div className="flex flex-col lg:flex-row h-[calc(100vh-4rem)] bg-slate-900 overflow-hidden">
-      
+    <div className="relative flex flex-col lg:flex-row bg-slate-900 lg:h-[calc(100vh-4rem)] lg:overflow-hidden">
+
       {/* Mensajes de estado */}
       {error && (
         <div role="alert" className="absolute top-2 left-1/2 -translate-x-1/2 z-40 bg-red-100 border border-red-300 text-red-800 px-4 py-2 rounded-lg shadow-lg max-w-lg">
@@ -217,7 +224,7 @@ export default function VentasPro() {
         </div>
       )}
       {/* SECCIÓN IZQUIERDA: Catálogo de Productos */}
-      <div className="flex-1 p-6 flex flex-col overflow-hidden">
+      <div className="p-4 sm:p-6 lg:flex-1 flex flex-col lg:overflow-hidden">
         
         {/* Cabecera y Buscador */}
         <div className="mb-6 flex flex-wrap justify-between items-center gap-4">
@@ -237,26 +244,24 @@ export default function VentasPro() {
           </div>
         </div>
 
-        {/* Grid de Tarjetas de Productos */}
-        <div className="flex-1 overflow-y-auto pr-2">
-          <div className="bg-slate-300 rounded-xl border border-slate-200 overflow-hidden">
+        {/* Grid de Tarjetas de Productos: en móvil crece con la página y en
+            escritorio desliza dentro de su panel */}
+        <div className="lg:flex-1 lg:overflow-y-auto lg:pr-2">
+          <div className="bg-slate-300 rounded-xl border border-slate-200 overflow-x-auto">
 
             <table className="w-full text-left">
               <thead className="bg-slate-800 border-b border-slate-200">
                 <tr>
-                  <th className="px-4 py-3 text-xs font-semibold text-slate-100">
-                    Cod_Origen
-                  </th>
-                  <th className="px-4 py-3 text-xs font-semibold text-slate-100">
+                  <th title="Código y código de origen (OEM)" className="px-3 py-2 text-xs font-semibold text-slate-100">
                     Código
                   </th>
-                  <th className="px-4 py-3 text-xs font-semibold text-slate-100">
-                    Nombre Producto
+                  <th className="px-3 py-2 text-xs font-semibold text-slate-100">
+                    Producto
                   </th>
-                  <th className="px-4 py-3 text-xs font-semibold text-slate-100">
+                  <th className="px-3 py-2 text-xs font-semibold text-slate-100">
                     Precio
                   </th>
-                  <th className="px-4 py-3 text-xs font-semibold text-slate-100 text-right">
+                  <th className="px-3 py-2 text-xs font-semibold text-slate-100 text-right">
                     Stock
                   </th>
                 </tr>
@@ -269,31 +274,31 @@ export default function VentasPro() {
                     onClick={() => agregarAlCarrito(p)}
                     className="hover:bg-slate-50 cursor-pointer transition-colors"
                   >
-                    <td className="px-4 py-3">
-                      <span className="text-sm font-mono font-bold text-slate-900">
-                        {p.codOrigen}
-                      </span>
+                    <td className="px-3 py-2">
+                      <div className="text-sm font-mono font-bold text-slate-900">
+                        {p.codigo || '—'}
+                      </div>
+                      <div className="text-[11px] font-mono text-slate-600">
+                        {p.codOrigen || ''}
+                      </div>
                     </td>
 
-                    <td className="px-4 py-3">
-                      <span className="text-sm font-mono font-bold text-slate-900">
-                        {p.codigo}
-                      </span>
-                    </td>
-
-                    <td className="px-4 py-3">
-                      <span className="text-sm font-semibold text-slate-900">
+                    <td className="px-3 py-2">
+                      <span
+                        className="block max-w-[240px] truncate text-sm font-semibold text-slate-900"
+                        title={p.nombre}
+                      >
                         {p.nombre}
                       </span>
                     </td>
 
-                    <td className="px-4 py-3">
-                      <span className="text-sm font-bold text-slate-900">
+                    <td className="px-3 py-2">
+                      <span className="whitespace-nowrap text-sm font-bold text-slate-900">
                         ${p.precio.toFixed(2)}
                       </span>
                     </td>
 
-                    <td className="px-4 py-3 text-right">
+                    <td className="px-3 py-2 text-right">
                       <span
                       /** condicion para que cuando el stock este bajo 5 me muestre en rojo */
                         className={`text-[12px] px-2 py-1 rounded-md font-bold ${
@@ -307,8 +312,8 @@ export default function VentasPro() {
                     </td>
                   </tr>
                 ))}
-                {cargandoProductos && <tr><td colSpan={5} className="p-4 text-center">Cargando productos...</td></tr>}
-                {!cargandoProductos && productosFiltrados.length === 0 && <tr><td colSpan={5} className="p-4 text-center">No hay productos para mostrar.</td></tr>}
+                {cargandoProductos && <tr><td colSpan={4} className="p-4 text-center">Cargando productos...</td></tr>}
+                {!cargandoProductos && productosFiltrados.length === 0 && <tr><td colSpan={4} className="p-4 text-center">No hay productos para mostrar.</td></tr>}
               </tbody>
             </table>
 
@@ -317,7 +322,7 @@ export default function VentasPro() {
       </div>
 
       {/* SECCIÓN DERECHA: Carrito y Cobro (más ancha, sin scroll interno) */}
-      <div className="w-full lg:w-[26rem] bg-slate-00 border-l border-slate-200 flex flex-col h-full shadow-lg">
+      <div className="w-full lg:w-[26rem] bg-slate-00 border-t lg:border-t-0 lg:border-l border-slate-200 flex flex-col shadow-lg">
         
         {/* Encabezado del Carrito */}
         <div className="p-3 border-b border-slate-200 flex items-center gap-2 bg-slate-500 shrink-0">
@@ -328,8 +333,9 @@ export default function VentasPro() {
           </span>
         </div>
 
-        {/* Lista de Ítems en Carrito */}
-        <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-3 divide-y divide-slate-100">
+        {/* Lista de Ítems en Carrito: en móvil se limita para que el cobro
+            quede a la vista; en escritorio desliza dentro del panel */}
+        <div className="max-h-[45vh] overflow-y-auto p-4 space-y-3 divide-y divide-slate-100 lg:max-h-none lg:flex-1 lg:min-h-0">
           {carrito.length === 0 ? (
             <div className="h-full flex flex-col items-center justify-center text-slate-400 text-center p-6">
               <ShoppingCart size={48} className="mb-2 stroke-1 text-red-500" />

@@ -25,7 +25,9 @@ def obtener_dashboard():
         # =========================================
         # 1. VENTAS, COSTOS, DEVOLUCIONES Y GASTOS DEL MES
         # (una sola consulta: cada ida y vuelta a Turso cuesta ~200 ms.
-        #  Las devoluciones se DESCUENTAN de lo que sumo la venta.)
+        #  Las devoluciones se DESCUENTAN de lo que sumo la venta.
+        #  El mes actual se evalua en hora de Bolivia, la misma en la
+        #  que se guardan las fechas.)
         # =========================================
         resumen = db.execute("""
             SELECT
@@ -35,7 +37,7 @@ def obtener_dashboard():
                    AND tipo = 'venta'
                    AND estado = 'completada'
                    AND strftime('%Y-%m', fecha) =
-                       strftime('%Y-%m', 'now', 'localtime')
+                       strftime('%Y-%m', 'now', '-4 hours')
                 ) AS ordenes,
                 (SELECT COALESCE(SUM(total), 0)
                  FROM ventas
@@ -43,7 +45,7 @@ def obtener_dashboard():
                    AND tipo = 'venta'
                    AND estado = 'completada'
                    AND strftime('%Y-%m', fecha) =
-                       strftime('%Y-%m', 'now', 'localtime')
+                       strftime('%Y-%m', 'now', '-4 hours')
                 ) AS ventas_brutas,
                 (SELECT COALESCE(SUM(total), 0)
                  FROM ventas
@@ -51,7 +53,7 @@ def obtener_dashboard():
                    AND tipo = 'devolucion'
                    AND estado = 'completada'
                    AND strftime('%Y-%m', fecha) =
-                       strftime('%Y-%m', 'now', 'localtime')
+                       strftime('%Y-%m', 'now', '-4 hours')
                    AND EXISTS (
                        SELECT 1 FROM ventas o
                        WHERE o.id = ventas.id_venta_origen
@@ -66,7 +68,7 @@ def obtener_dashboard():
                    AND v.tipo = 'venta'
                    AND v.estado = 'completada'
                    AND strftime('%Y-%m', v.fecha) =
-                       strftime('%Y-%m', 'now', 'localtime')
+                       strftime('%Y-%m', 'now', '-4 hours')
                 ) AS costo_ventas,
                 (SELECT COALESCE(SUM(d.cantidad * d.costo_unitario), 0)
                  FROM detalle_ventas d
@@ -76,7 +78,7 @@ def obtener_dashboard():
                    AND v.tipo = 'devolucion'
                    AND v.estado = 'completada'
                    AND strftime('%Y-%m', v.fecha) =
-                       strftime('%Y-%m', 'now', 'localtime')
+                       strftime('%Y-%m', 'now', '-4 hours')
                    AND EXISTS (
                        SELECT 1 FROM ventas o
                        WHERE o.id = v.id_venta_origen
@@ -88,7 +90,7 @@ def obtener_dashboard():
                  WHERE id_tienda = ?
                    AND estado = 'vigente'
                    AND strftime('%Y-%m', fecha) =
-                       strftime('%Y-%m', 'now', 'localtime')
+                       strftime('%Y-%m', 'now', '-4 hours')
                 ) AS gastos_mes
         """, (id_tienda,) * 6).fetchone()
 
@@ -189,7 +191,7 @@ def obtener_dashboard():
                     )
               )
               AND strftime('%Y-%m', v.fecha) =
-                  strftime('%Y-%m', 'now', 'localtime')
+                  strftime('%Y-%m', 'now', '-4 hours')
             GROUP BY p.id, p.nombre
             HAVING cantidad_vendida > 0
             ORDER BY cantidad_vendida DESC, p.nombre ASC

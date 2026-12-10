@@ -1,6 +1,8 @@
 # Rutas de ventas: acceso por sesión, stock en inventario y Kardex.
 from flask import Blueprint, request, jsonify, session
-from database.database import get_db, tienda_actual, tienda_param
+from database.database import (
+    get_db, tienda_actual, tienda_param, HORA_BOLIVIA
+)
 from auth import roles_permitidos
 
 ventas_bp = Blueprint('ventas', __name__)
@@ -217,16 +219,17 @@ def registrar_venta():
 
         total = round(subtotal_venta + recargo, 2)
 
-        cursor = db.execute('''
+        cursor = db.execute(f'''
             INSERT INTO ventas (
                 id_tienda,
                 id_vendedor,
                 nombre_cliente,
                 total,
                 forma_pago,
-                con_factura
+                con_factura,
+                fecha
             )
-            VALUES (?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, {HORA_BOLIVIA})
         ''', (
             id_tienda,
             id_vendedor,
@@ -247,18 +250,18 @@ def registrar_venta():
                      precio_venta_real, costo_unitario, sub_total)
                 VALUES (?, ?, ?, ?, ?, ?)
             ''', (id_venta, producto['id'], cantidad, precio, costo, subtotal))
-            db.execute('''
+            db.execute(f'''
                 UPDATE inventario
-                SET stock = ?, actualizado_en = CURRENT_TIMESTAMP
+                SET stock = ?, actualizado_en = {HORA_BOLIVIA}
                 WHERE id_tienda = ? AND id_producto = ?
             ''', (stock_nuevo, id_tienda, producto['id']))
-            db.execute('''
+            db.execute(f'''
                 INSERT INTO kardex
                     (id_tienda, id_producto, id_usuario, tipo_movimiento,
                      motivo, referencia_id, cantidad, stock_anterior,
                      stock_nuevo, costo_unitario, costo_promedio_anterior,
-                     costo_promedio_nuevo)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                     costo_promedio_nuevo, fecha)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, {HORA_BOLIVIA})
             ''', (id_tienda, producto['id'], id_vendedor, 'venta', 'venta',
                   id_venta, cantidad, stock_anterior, stock_nuevo, costo,
                   costo, costo))
@@ -474,12 +477,12 @@ def registrar_devolucion():
         if con_factura == 1:
             total_devolucion = round(total_devolucion * 1.13, 2)
 
-        cursor = db.execute('''
+        cursor = db.execute(f'''
             INSERT INTO ventas (
                 id_tienda, id_vendedor, nombre_cliente, tipo,
-                id_venta_origen, total, forma_pago, con_factura
+                id_venta_origen, total, forma_pago, con_factura, fecha
             )
-            VALUES (?, ?, ?, 'devolucion', ?, ?, ?, ?)
+            VALUES (?, ?, ?, 'devolucion', ?, ?, ?, ?, {HORA_BOLIVIA})
         ''', (
             venta['id_tienda'],
             session['usuario_id'],
@@ -517,26 +520,28 @@ def registrar_devolucion():
             stock_anterior = float(fila['stock']) if fila else 0.0
             stock_nuevo = stock_anterior + cantidad
             if fila is None:
-                db.execute('''
-                    INSERT INTO inventario (id_tienda, id_producto, stock)
-                    VALUES (?, ?, ?)
+                db.execute(f'''
+                    INSERT INTO inventario
+                        (id_tienda, id_producto, stock, actualizado_en)
+                    VALUES (?, ?, ?, {HORA_BOLIVIA})
                 ''', (venta['id_tienda'], original['id_producto'], stock_nuevo))
             else:
-                db.execute('''
+                db.execute(f'''
                     UPDATE inventario
-                    SET stock = ?, actualizado_en = CURRENT_TIMESTAMP
+                    SET stock = ?, actualizado_en = {HORA_BOLIVIA}
                     WHERE id_tienda = ? AND id_producto = ?
                 ''', (stock_nuevo, venta['id_tienda'], original['id_producto']))
 
             # Kardex: la devolucion entra al inventario
-            db.execute('''
+            db.execute(f'''
                 INSERT INTO kardex (
                     id_tienda, id_producto, id_usuario, tipo_movimiento,
                     motivo, referencia_id, cantidad, stock_anterior,
                     stock_nuevo, costo_unitario, costo_promedio_anterior,
-                    costo_promedio_nuevo
+                    costo_promedio_nuevo, fecha
                 )
-                VALUES (?, ?, ?, 'devolucion', ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, 'devolucion', ?, ?, ?, ?, ?, ?, ?, ?,
+                        {HORA_BOLIVIA})
             ''', (
                 venta['id_tienda'],
                 original['id_producto'],

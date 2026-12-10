@@ -139,7 +139,7 @@ export default function DevolucionPro() {
   }, [ventas, busqueda]);
 
   return (
-    <div className="flex flex-col lg:flex-row h-[calc(100vh-4rem)] bg-slate-900 overflow-hidden">
+    <div className="relative flex flex-col lg:flex-row bg-slate-900 lg:h-[calc(100vh-4rem)] lg:overflow-hidden">
 
       {/* Mensajes de estado */}
       {error && (
@@ -149,7 +149,7 @@ export default function DevolucionPro() {
       )}
 
       {/* SECCIÓN IZQUIERDA: Ventas realizadas */}
-      <div className="flex-1 p-6 flex flex-col overflow-hidden">
+      <div className="p-4 sm:p-6 lg:flex-1 flex flex-col lg:overflow-hidden">
 
         <div className="mb-6 flex flex-wrap justify-between items-center gap-4">
           <div>
@@ -170,18 +170,17 @@ export default function DevolucionPro() {
           </div>
         </div>
 
-        {/* Lista de ventas */}
-        <div className="flex-1 overflow-y-auto pr-2">
-          <div className="bg-slate-300 rounded-xl border border-slate-200 overflow-hidden">
+        {/* Lista de ventas: en móvil crece con la página y en escritorio
+            desliza dentro de su panel */}
+        <div className="lg:flex-1 lg:overflow-y-auto lg:pr-2">
+          <div className="bg-slate-300 rounded-xl border border-slate-200 overflow-x-auto">
             <table className="w-full text-left">
               <thead className="bg-slate-800 border-b border-slate-200">
                 <tr>
-                  <th className="px-4 py-3 text-xs font-semibold text-slate-100">N.º Venta</th>
-                  <th className="px-4 py-3 text-xs font-semibold text-slate-100">Fecha</th>
-                  <th className="px-4 py-3 text-xs font-semibold text-slate-100">Cliente</th>
-                  <th className="px-4 py-3 text-xs font-semibold text-slate-100">Productos</th>
-                  <th className="px-4 py-3 text-xs font-semibold text-slate-100 text-right">Total</th>
-                  <th className="px-4 py-3 text-xs font-semibold text-slate-100 text-right">Devuelto</th>
+                  <th title="Número de venta y fecha" className="px-3 py-2 text-xs font-semibold text-slate-100">N.º Venta</th>
+                  <th className="px-3 py-2 text-xs font-semibold text-slate-100">Cliente</th>
+                  <th className="px-3 py-2 text-xs font-semibold text-slate-100">Productos</th>
+                  <th title="Total de la venta y monto ya devuelto" className="px-3 py-2 text-xs font-semibold text-slate-100 text-right">Total</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -193,48 +192,51 @@ export default function DevolucionPro() {
                       venta && venta.id === v.id ? 'bg-blue-100' : 'hover:bg-slate-50'
                     }`}
                   >
-                    <td className="px-4 py-3">
-                      <span className="text-sm font-mono font-bold text-slate-900">#{v.id}</span>
+                    <td className="px-3 py-2">
+                      <div className="text-sm font-mono font-bold text-slate-900">#{v.id}</div>
+                      <div className="whitespace-nowrap text-[11px] text-slate-500">
+                        {(v.fecha || '').slice(0, 16)}
+                      </div>
                     </td>
-                    <td className="px-4 py-3">
-                      <span className="text-xs text-slate-700">{v.fecha || '—'}</span>
-                    </td>
-                    <td className="px-4 py-3">
-                      <span className="text-sm font-semibold text-slate-900">
+                    <td className="px-3 py-2">
+                      <span
+                        className="block max-w-[150px] truncate text-sm font-semibold text-slate-900"
+                        title={v.nombre_cliente || 'Consumidor final'}
+                      >
                         {v.nombre_cliente || 'Consumidor final'}
                       </span>
                     </td>
-                    <td className="px-4 py-3">
-                      <span className="text-xs text-slate-700 line-clamp-1">
+                    <td className="px-3 py-2">
+                      <span
+                        className="block max-w-[220px] truncate text-xs text-slate-700"
+                        title={v.productos || 'Sin productos'}
+                      >
                         {v.productos || 'Sin productos'}
                       </span>
                     </td>
-                    <td className="px-4 py-3 text-right">
-                      <span className="text-sm font-bold text-slate-900">
+                    <td className="px-3 py-2 text-right">
+                      <span className="whitespace-nowrap text-sm font-bold text-slate-900">
                         Bs {Number(v.total || 0).toFixed(2)}
                       </span>
                       {Number(v.con_factura) === 1 && (
-                        <span className="block text-[10px] text-slate-500">con factura</span>
+                        <span className="block whitespace-nowrap text-[10px] text-slate-500">con factura</span>
                       )}
-                    </td>
-                    <td className="px-4 py-3 text-right">
-                      {Number(v.devuelto || 0) > 0 ? (
-                        <span className="text-[12px] px-2 py-1 rounded-md font-bold bg-amber-100 text-red-600">
-                          Bs {Number(v.devuelto).toFixed(2)}
-                        </span>
-                      ) : (
-                        <span className="text-[12px] px-2 py-1 rounded-md font-bold bg-slate-100 text-black">
-                          Bs 0.00
+                      {Number(v.devuelto || 0) > 0 && (
+                        <span
+                          title="Monto ya devuelto de esta venta"
+                          className="mt-0.5 inline-block whitespace-nowrap rounded-md bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-red-600"
+                        >
+                          Bs {Number(v.devuelto).toFixed(2)} dev.
                         </span>
                       )}
                     </td>
                   </tr>
                 ))}
                 {cargando && (
-                  <tr><td colSpan={6} className="p-4 text-center">Cargando ventas...</td></tr>
+                  <tr><td colSpan={4} className="p-4 text-center">Cargando ventas...</td></tr>
                 )}
                 {!cargando && ventasFiltradas.length === 0 && (
-                  <tr><td colSpan={6} className="p-4 text-center">No hay ventas para devolver.</td></tr>
+                  <tr><td colSpan={4} className="p-4 text-center">No hay ventas para devolver.</td></tr>
                 )}
               </tbody>
             </table>
@@ -243,7 +245,7 @@ export default function DevolucionPro() {
       </div>
 
       {/* SECCIÓN DERECHA: Orden de Devolución */}
-      <div className="w-full lg:w-[26rem] bg-slate-00 border-l border-slate-200 flex flex-col h-full shadow-lg">
+      <div className="w-full lg:w-[26rem] bg-slate-00 border-t lg:border-t-0 lg:border-l border-slate-200 flex flex-col shadow-lg">
 
         <div className="p-3 border-b border-slate-200 flex items-center gap-2 bg-slate-500 shrink-0">
           <Undo2 className="text-red-500" size={25} />
@@ -255,8 +257,9 @@ export default function DevolucionPro() {
           )}
         </div>
 
-        {/* Items de la venta con cantidades a devolver */}
-        <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-3 divide-y divide-slate-100">
+        {/* Items de la venta con cantidades a devolver: en móvil se limita
+            para que el formulario quede a la vista */}
+        <div className="max-h-[45vh] overflow-y-auto p-4 space-y-3 divide-y divide-slate-100 lg:max-h-none lg:flex-1 lg:min-h-0">
           {!venta ? (
             <div className="h-full flex flex-col items-center justify-center text-slate-400 text-center p-6">
               <PackageX size={48} className="mb-2 stroke-1 text-red-500" />

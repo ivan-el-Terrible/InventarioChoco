@@ -231,7 +231,7 @@ export default function VentasVendedores() {
   };
 
   return (
-    <div className="min-h-screen bg-[#0F172A] p-6 text-slate-100">
+    <div className="min-h-screen bg-[#0F172A] p-4 sm:p-6 text-slate-100">
       {/* AVISO DE PURGA AUTOMATICA (con copia de seguridad) */}
       <AvisoPurga />
 
