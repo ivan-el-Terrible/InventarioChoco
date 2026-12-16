@@ -1040,7 +1040,7 @@ export default function ListaProductos({ usuario }) {
 
               <div className="border-t border-slate-600 pt-3">
                 <label htmlFor="nuevo-precio-venta" className="block text-sm text-slate-200 mb-2">
-                  Precio de venta (tienda: {nombreTiendaActual()})
+                  Precio de venta (para todas las sucursales)
                 </label>
                 <input
                   id="nuevo-precio-venta"
@@ -1052,8 +1052,8 @@ export default function ListaProductos({ usuario }) {
                   className="w-full rounded-lg border border-slate-500 bg-[#0F172A] p-3 text-white"
                 />
                 <p className="mt-1 text-xs text-slate-400">
-                  El precio cambia solo en la tienda que estás viendo; el nombre, la
-                  categoría y el proveedor valen para todas.
+                  El precio se aplica igual en todas las sucursales al mismo tiempo;
+                  el nombre, la categoría y el proveedor también valen para todas.
                 </p>
               </div>
 
