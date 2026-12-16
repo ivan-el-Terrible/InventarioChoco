@@ -650,14 +650,6 @@ def actualizar_precio_venta(id_producto):
     db = get_db()
 
     try:
-        # El precio se cambia en la tienda elegida por el admin.
-        id_tienda = tienda_param(
-            db,
-            session.get("rol"),
-            session.get("id_tienda"),
-            _tienda_del_admin(data)
-        )
-
         producto = db.execute("""
             SELECT id, nombre
             FROM productos
@@ -667,41 +659,58 @@ def actualizar_precio_venta(id_producto):
         if producto is None:
             return jsonify({"error": "Producto no encontrado"}), 404
 
-        inventario = db.execute("""
+        # Precio de referencia (la primera tienda que ya lo tenia).
+        fila = db.execute("""
             SELECT precio_venta
             FROM inventario
-            WHERE id_tienda = ? AND id_producto = ?
-        """, (id_tienda, id_producto)).fetchone()
+            WHERE id_producto = ?
+            ORDER BY id_tienda
+            LIMIT 1
+        """, (id_producto,)).fetchone()
+        precio_anterior = (
+            0.0 if fila is None else float(fila["precio_venta"] or 0)
+        )
 
-        precio_anterior = 0 if inventario is None else inventario["precio_venta"]
+        # 1) Actualizar TODAS las filas de inventario del producto
+        #    (cualquier tienda, activa o no).
+        db.execute(f"""
+            UPDATE inventario
+            SET precio_venta = ?,
+                actualizado_en = {HORA_BOLIVIA}
+            WHERE id_producto = ?
+        """, (precio_venta, id_producto))
 
-        if inventario is None:
+        # 2) Tiendas activas donde el producto aun no tiene fila: se crea
+        #    con stock 0 para que el precio se vea igual en todas.
+        existentes = {
+            int(f["id_tienda"]) for f in db.execute(
+                "SELECT id_tienda FROM inventario WHERE id_producto = ?",
+                (id_producto,)
+            ).fetchall()
+        }
+        tiendas_nuevas = 0
+        for tienda in tiendas_activas(db):
+            id_tienda = int(tienda["id"])
+            if id_tienda in existentes:
+                continue
             db.execute(f"""
                 INSERT INTO inventario
                     (id_tienda, id_producto, stock, precio_compra,
                      costo_promedio, precio_venta, actualizado_en)
                 VALUES (?, ?, 0, 0, 0, ?, {HORA_BOLIVIA})
             """, (id_tienda, id_producto, precio_venta))
-        else:
-            db.execute(f"""
-                UPDATE inventario
-                SET precio_venta = ?,
-                    actualizado_en = {HORA_BOLIVIA}
-                WHERE id_tienda = ? AND id_producto = ?
-            """, (
-                precio_venta,
-                id_tienda,
-                id_producto
-            ))
+            tiendas_nuevas += 1
 
         db.commit()
 
         return jsonify({
-            "mensaje": "Precio de venta actualizado correctamente",
+            "mensaje": "Precio de venta actualizado en todas las tiendas",
             "id_producto": id_producto,
             "nombre": producto["nombre"],
             "precio_anterior": precio_anterior,
-            "precio_nuevo": precio_venta
+            "precio_nuevo": precio_venta,
+            "tiendas_actualizadas": len(existentes),
+            "tiendas_nuevas": tiendas_nuevas
         }), 200
 
     except Exception as e:
@@ -726,8 +735,9 @@ def actualizar_producto(id_producto):
     """Edita nombre, categoria, proveedor y telefono del producto.
 
     Estos datos son del CATALOGO (tabla productos, compartidos por todas
-    las tiendas). El precio de venta NO va aqui: vive en inventario por
-    tienda y se cambia con PATCH /productos/<id>/precio-venta.
+    las tiendas). El precio de venta NO va aqui: se cambia con
+    PATCH /productos/<id>/precio-venta, que lo aplica a todas las
+    tiendas a la vez.
     """
     data = request.get_json(silent=True) or {}
 
