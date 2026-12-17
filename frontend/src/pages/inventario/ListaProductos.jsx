@@ -30,10 +30,11 @@ export default function ListaProductos({ usuario }) {
   const [productoSeleccionadoKardex, setProductoSeleccionadoKardex] = useState(null);
   const [productoEditar, setProductoEditar] = useState(null);
   const [nuevoPrecioVenta, setNuevoPrecioVenta] = useState('');
-  // Datos del catalogo editables en el modal: nombre, categoria y
-  // proveedor (el precio de venta sigue siendo de la tienda elegida).
+  // Datos del catalogo editables en el modal (valen para TODAS las
+  // tiendas): codigos, nombre, categoria y proveedor.
   const [formEditar, setFormEditar] = useState({
-    nombre: '', categoria: '', proveedor: '', telefono: ''
+    nombre: '', categoria: '', proveedor: '', telefono: '',
+    codigo: '', codOrigen: ''
   });
   const [guardandoPrecio, setGuardandoPrecio] = useState(false);
   const [errorPrecio, setErrorPrecio] = useState('');
@@ -216,6 +217,8 @@ export default function ListaProductos({ usuario }) {
           credentials: 'include',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
+            cod_origen: formEditar.codOrigen.trim() || null,
+            codigo: formEditar.codigo.trim() || null,
             nombre: formEditar.nombre.trim(),
             categoria: formEditar.categoria.trim() || null,
             proveedor: formEditar.proveedor.trim() || null,
@@ -833,7 +836,9 @@ export default function ListaProductos({ usuario }) {
                               nombre: p.nombre,
                               categoria: p.categoria,
                               proveedor: p.proveedor,
-                              telefono: p.telefonoProveedor
+                              telefono: p.telefonoProveedor,
+                              codigo: p.codigo,
+                              codOrigen: p.codOrigen
                             });
                             setErrorPrecio('');
                           }}
@@ -965,7 +970,7 @@ export default function ListaProductos({ usuario }) {
           <div className="w-full max-w-md max-h-[90vh] overflow-y-auto rounded-2xl border border-slate-600 bg-[#25364B] p-6 shadow-2xl">
             <h2 className="text-xl font-bold text-white mb-4">Editar producto</h2>
             <p className="text-slate-200 mb-3">
-              ID {productoEditar.id} · Código: <strong>{productoEditar.codigo || '—'}</strong>
+              ID {productoEditar.id} · <strong>{productoEditar.nombre}</strong>
             </p>
 
             {/* Datos de referencia (solo lectura) */}
@@ -984,6 +989,35 @@ export default function ListaProductos({ usuario }) {
               onSubmit={(e) => { e.preventDefault(); guardarCambiosProducto(); }}
               className="space-y-3"
             >
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label htmlFor="editar-codigo" className="mb-1 block text-sm text-slate-200">
+                    Código / SKU
+                  </label>
+                  <input
+                    id="editar-codigo"
+                    type="text"
+                    value={formEditar.codigo}
+                    onChange={(e) => setFormEditar({ ...formEditar, codigo: e.target.value })}
+                    placeholder="Ej: PROD-004"
+                    className="w-full rounded-lg border border-slate-500 bg-[#0F172A] p-3 text-white"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="editar-codorigen" className="mb-1 block text-sm text-slate-200">
+                    Código de origen (OEM)
+                  </label>
+                  <input
+                    id="editar-codorigen"
+                    type="text"
+                    value={formEditar.codOrigen}
+                    onChange={(e) => setFormEditar({ ...formEditar, codOrigen: e.target.value })}
+                    placeholder="Ej: 20998367"
+                    className="w-full rounded-lg border border-slate-500 bg-[#0F172A] p-3 text-white"
+                  />
+                </div>
+              </div>
+
               <div>
                 <label htmlFor="editar-nombre" className="mb-1 block text-sm text-slate-200">
                   Nombre *
