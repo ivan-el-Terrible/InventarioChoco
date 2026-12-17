@@ -732,7 +732,7 @@ def actualizar_precio_venta(id_producto):
 @productos_bp.route("/productos/<int:id_producto>", methods=["PATCH"])
 @roles_permitidos("admin")
 def actualizar_producto(id_producto):
-    """Edita nombre, categoria, proveedor y telefono del producto.
+    """Edita codigos (origen y SKU), nombre, categoria y proveedor.
 
     Estos datos son del CATALOGO (tabla productos, compartidos por todas
     las tiendas). El precio de venta NO va aqui: se cambia con
@@ -753,6 +753,12 @@ def actualizar_producto(id_producto):
         # pedido (los nombres de columna salen de esta lista, nunca del
         # usuario, y los valores van como parametros).
         campos = {}
+
+        if "cod_origen" in data:
+            campos["cod_origen"] = _texto(data.get("cod_origen"))
+
+        if "codigo" in data:
+            campos["codigo"] = _texto(data.get("codigo"))
 
         if "nombre" in data:
             nombre = str(data.get("nombre") or "").strip()
