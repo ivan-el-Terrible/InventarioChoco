@@ -16,7 +16,21 @@ import {
 } from 'lucide-react';
 import useAutoRefetch from '../hooks/useAutoRefetch';
 
-export default function VentasPro() {
+// Precio con la rebaja del 5% (redondeado al centavo, igual que el backend).
+const precioConRebaja = (precioLista) => Math.round(precioLista * 0.95 * 100) / 100;
+
+// Precio FINAL que se cobra por articulo: el ajustado por el vendedor o,
+// si no lo ajusto, la lista (con factura) o la lista con la rebaja del
+// 5% (sin factura).
+const precioEfectivo = (item, conFactura) =>
+  item.precioEditado ?? (conFactura ? item.precioLista : precioConRebaja(item.precioLista));
+
+// Piso de edicion segun la seleccion: con factura nunca menor a la
+// lista; sin factura nunca menor a la lista con la rebaja del 5%.
+const pisoDeEdicion = (item, conFactura) =>
+  conFactura ? item.precioLista : precioConRebaja(item.precioLista);
+
+export default function VentasPro({ usuario }) {
   const [productos, setProductos] = useState([]);
   const [cargandoProductos, setCargandoProductos] = useState(true);
   const [error, setError] = useState('');
@@ -44,16 +58,18 @@ export default function VentasPro() {
       setProductos(lista);
       // Si el admin cambió un precio mientras el carrito está abierto,
       // el carrito se actualiza solo con el precio vigente. Un precio
-      // EDITADO por el vendedor se conserva, pero nunca puede quedar por
-      // debajo del nuevo precio de venta.
+      // EDITADO por el vendedor se conserva, pero nunca por debajo del
+      // piso de la selección actual (lista o lista con rebaja del 5%).
       setCarrito((anterior) => anterior.map((item) => {
         const actual = lista.find((p) => p.id === item.id);
         if (!actual) return item;
         const precioLista = actual.precio;
-        const precio = item.precioEditado && item.precio >= precioLista
-          ? item.precio
-          : precioLista;
-        return { ...item, stock: actual.stock, precioLista, precio };
+        let precioEditado = item.precioEditado;
+        if (precioEditado != null
+            && precioEditado < pisoDeEdicion({ precioLista }, conFactura)) {
+          precioEditado = pisoDeEdicion({ precioLista }, conFactura);
+        }
+        return { ...item, stock: actual.stock, precioLista, precioEditado };
       }));
       setError('');
     } catch (err) {
@@ -78,10 +94,12 @@ export default function VentasPro() {
   const [montoPagado, setMontoPagado] = useState('');
   const [ventaExitosa, setVentaExitosa] = useState(false);
   const [conFactura, setConFactura] = useState(true);
-  // Edicion del precio de un articulo del carrito: el vendedor puede
-  // subirlo por venta, nunca por debajo del precio de venta de lista.
+  // Edicion del precio de un articulo del carrito: el valor editado es
+  // el precio FINAL que se cobra. Piso: con factura la lista; sin
+  // factura la lista con la rebaja del 5%.
   const [editandoPrecioId, setEditandoPrecioId] = useState(null);
   const [precioInput, setPrecioInput] = useState('');
+  const [precioOriginalEdicion, setPrecioOriginalEdicion] = useState(null);
   const [errorPrecioEdicion, setErrorPrecioEdicion] = useState('');
 
   // Filtrar productos y ordenar: primero los que tienen MAS stock y al
@@ -115,12 +133,12 @@ export default function VentasPro() {
         item.id === producto.id ? { ...item, cantidad: item.cantidad + 1 } : item
       ));
     } else {
-      // precioLista = precio oficial del catalogo; precio = el que se
-      // cobrara (inicialmente el de lista, editable por el vendedor).
+      // precioLista = precio oficial del catalogo; precioEditado = precio
+      // FINAL ajustado por el vendedor (null = precio por defecto).
       setCarrito([...carrito, {
         ...producto,
         precioLista: producto.precio,
-        precioEditado: false,
+        precioEditado: null,
         cantidad: 1
       }]);
     }
@@ -148,10 +166,14 @@ export default function VentasPro() {
   };
 
   // Edicion del precio de un articulo: se abre al hacer clic en el
-  // precio del carrito. Regla: nunca menor al precio de venta (lista).
+  // precio del carrito (que siempre muestra el precio de venta/base).
+  // El valor editado es el PRECIO FINAL que se cobra. Piso: con factura
+  // la lista; sin factura la lista -5%.
   const abrirEdicionPrecio = (item) => {
     setErrorPrecioEdicion('');
-    setPrecioInput(String(item.precio));
+    const precioActual = item.precioEditado ?? item.precioLista;
+    setPrecioOriginalEdicion(precioActual);
+    setPrecioInput(String(precioActual));
     setEditandoPrecioId(item.id);
   };
 
@@ -161,14 +183,18 @@ export default function VentasPro() {
       setErrorPrecioEdicion('Introduce un precio válido.');
       return;
     }
-    if (precio < item.precioLista) {
-      setErrorPrecioEdicion(
-        `No puede ser menor al precio de venta ($${item.precioLista.toFixed(2)}).`
-      );
+    if (precio === precioOriginalEdicion) {
+      // No cambió el número: el artículo queda tal como estaba.
+      cancelarEdicionPrecio();
+      return;
+    }
+    const piso = pisoDeEdicion(item, conFactura);
+    if (precio < piso) {
+      setErrorPrecioEdicion(`No debe de ser menor a $${piso.toFixed(2)}.`);
       return;
     }
     setCarrito(carrito.map((it) =>
-      it.id === item.id ? { ...it, precio, precioEditado: true } : it
+      it.id === item.id ? { ...it, precioEditado: precio } : it
     ));
     setEditandoPrecioId(null);
     setErrorPrecioEdicion('');
@@ -179,18 +205,29 @@ export default function VentasPro() {
     setErrorPrecioEdicion('');
   };
 
+  // Al cambiar con/sin factura, los precios editados deben seguir
+  // cumpliendo el piso de la nueva seleccion (lista o lista -5%).
+  const elegirFactura = (nuevoConFactura) => {
+    setConFactura(nuevoConFactura);
+    setCarrito((anterior) => anterior.map((item) => {
+      if (item.precioEditado == null) return item;
+      const piso = pisoDeEdicion(item, nuevoConFactura);
+      if (item.precioEditado >= piso) return item;
+      return { ...item, precioEditado: piso };
+    }));
+  };
+
   // Cálculos de venta: el precio de venta ya ES el precio con factura.
-  // Sin factura se rebaja el 5% del precio efectivo (de lista o el
-  // ajustado por el vendedor). La rebaja se redondea por unidad, igual
-  // que en el backend, para que el total coincida al centavo.
+  // Con factura: la lista (o el precio final ajustado). Sin factura: la
+  // lista con la rebaja del 5%, o el precio final ajustado (que nunca
+  // puede quedar por debajo de la lista con rebaja).
   const subtotal = carrito.reduce(
-    (acc, item) => acc + item.precio * item.cantidad,
+    (acc, item) => acc + (item.precioEditado ?? item.precioLista) * item.cantidad,
     0
   );
 
   const totalSinFactura = carrito.reduce(
-    (acc, item) =>
-      acc + (Math.round(item.precio * 0.95 * 100) / 100) * item.cantidad,
+    (acc, item) => acc + precioEfectivo(item, false) * item.cantidad,
     0
   );
   const descuentoSinFactura = Math.max(0, subtotal - totalSinFactura);
@@ -237,9 +274,10 @@ export default function VentasPro() {
           detalles: carrito.map((item) => ({
             id_producto: item.id,
             cantidad: item.cantidad,
-            // Precio al que se esta vendiendo (lista o negociado). El
-            // backend rechaza si es menor al precio de venta.
-            precio_venta: item.precio,
+            // Precio FINAL cobrado cuando el vendedor lo ajusto. Si no
+            // viene, el backend aplica la lista (con factura) o la lista
+            // con la rebaja del 5% (sin factura).
+            precio_venta: item.precioEditado,
           })),
         }),
       });
@@ -297,6 +335,11 @@ export default function VentasPro() {
           <div>
             <h1 className="text-2xl font-bold text-slate-100">Punto de Venta</h1>
             <p className="text-slate-200 text-xs">Selecciona o busca productos para agregar a la nota de venta</p>
+            {usuario?.tienda && (
+              <p className="mt-1 inline-flex items-center gap-1 rounded-md bg-slate-800 px-2 py-0.5 text-xs font-bold text-blue-300">
+                Tu tienda: {usuario.tienda}
+              </p>
+            )}
           </div>
           <div className="relative w-full sm:w-72">
             <Search className=" absolute left-3 top-2.5 text-slate-400" size={18} />
@@ -422,12 +465,12 @@ export default function VentasPro() {
                       <input
                         type="number"
                         step="0.01"
-                        min={item.precioLista}
+                        min={pisoDeEdicion(item, conFactura)}
                         value={precioInput}
                         onChange={(e) => setPrecioInput(e.target.value)}
                         autoFocus
                         aria-label={`Precio de venta de ${item.nombre}`}
-                        title={`No puede ser menor al precio de venta ($${item.precioLista.toFixed(2)})`}
+                        title={`No debe de ser menor a $${pisoDeEdicion(item, conFactura).toFixed(2)}`}
                         className="w-24 rounded-md border border-blue-500 bg-slate-200 px-2 py-1 text-xs font-bold text-black outline-none focus:ring-2 focus:ring-blue-500"
                       />
                       <button
@@ -455,15 +498,13 @@ export default function VentasPro() {
                     <button
                       type="button"
                       onClick={() => abrirEdicionPrecio(item)}
-                      title="Editar el precio de esta venta (no puede ser menor al precio de venta)"
+                      title="Editar el precio de esta venta"
                       className="mt-0.5 inline-flex items-center gap-1 text-xs text-slate-100 underline decoration-dotted hover:text-blue-300"
                     >
-                      <span>${item.precio.toFixed(2)} c/u</span>
+                      <span>${(item.precioEditado ?? item.precioLista).toFixed(2)} c/u</span>
                       <Pencil size={11} />
-                      {item.precio > item.precioLista && (
-                        <span className="font-bold text-amber-300">
-                          (lista ${item.precioLista.toFixed(2)})
-                        </span>
+                      {item.precioEditado != null && (
+                        <span className="font-bold text-amber-300">(editado)</span>
                       )}
                     </button>
                   )}
@@ -541,11 +582,12 @@ export default function VentasPro() {
             </div>
           </div>
 
-          {/* Selección de cobro: con o sin factura (define cuánto se cobra) */}
+          {/* Selección de cobro: con o sin factura (define el piso del
+              precio editable y cuánto se cobra) */}
           <div className="grid grid-cols-2 gap-2">
             <button
               type="button"
-              onClick={() => setConFactura(false)}
+              onClick={() => elegirFactura(false)}
               className={`p-1.5 rounded-lg border text-xs font-bold flex items-center justify-center gap-1 ${
                 !conFactura ? 'bg-blue-600 border-blue-600 text-white' : 'bg-white border-slate-300 text-slate-700'
               }`}
@@ -554,7 +596,7 @@ export default function VentasPro() {
             </button>
             <button
               type="button"
-              onClick={() => setConFactura(true)}
+              onClick={() => elegirFactura(true)}
               className={`p-1.5 rounded-lg border text-xs font-bold flex items-center justify-center gap-1 ${
                 conFactura ? 'bg-blue-600 border-blue-600 text-white' : 'bg-white border-slate-300 text-slate-700'
               }`}

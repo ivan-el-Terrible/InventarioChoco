@@ -219,13 +219,13 @@ export default function App() {
 
             <Route
               path="/ventas"
-              element={<VentasPro />}
+              element={<VentasPro usuario={usuarioActual} />}
             />
 
             {/* Devoluciones: admin y vendedor, sin restricciones */}
             <Route
               path="/devoluciones"
-              element={<DevolucionPro />}
+              element={<DevolucionPro usuario={usuarioActual} />}
             />
 
             <Route

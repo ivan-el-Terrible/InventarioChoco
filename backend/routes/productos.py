@@ -1091,9 +1091,14 @@ def eliminar_producto(id_producto):
 @productos_bp.route(
     "/productos/<int:id_producto>/tiendas", methods=["GET"]
 )
-@roles_permitidos("admin")
+@roles_permitidos("admin", "vendedor")
 def stock_por_tienda(id_producto):
-    """Stock del producto en cada tienda activa (para el traspaso)."""
+    """Stock del producto en cada tienda activa.
+
+    El vendedor tambien lo consulta (solo lectura): con el ve donde hay
+    existencias para llamar a la otra tienda o enviar al cliente. El
+    traspaso en si sigue siendo solo del administrador.
+    """
     db = get_db()
     try:
         producto = db.execute(

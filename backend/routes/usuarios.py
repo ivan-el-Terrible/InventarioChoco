@@ -285,9 +285,10 @@ def login():
     db = get_db()
 
     usuario = db.execute("""
-        SELECT *
-        FROM usuarios
-        WHERE email = ?
+        SELECT u.*, t.nombre AS tienda
+        FROM usuarios u
+        LEFT JOIN tiendas t ON t.id = u.id_tienda
+        WHERE u.email = ?
     """, (email,)).fetchone()
 
     db.close()
@@ -321,7 +322,9 @@ def login():
             "id": usuario["id"],
             "nombre": usuario["nombre"],
             "email": usuario["email"],
-            "rol": usuario["rol"]
+            "rol": usuario["rol"],
+            "id_tienda": usuario["id_tienda"],
+            "tienda": usuario["tienda"]
         }
     })
 
@@ -334,11 +337,27 @@ def login():
 @login_requerido
 def obtener_sesion():
 
+    # Tienda del usuario (todo vendedor pertenece a una): se devuelve su
+    # nombre para que la app se lo muestre al entrar.
+    id_tienda = session.get("id_tienda")
+    tienda_nombre = None
+    if id_tienda:
+        db = get_db()
+        try:
+            fila = db.execute(
+                "SELECT nombre FROM tiendas WHERE id = ?", (id_tienda,)
+            ).fetchone()
+            tienda_nombre = fila["nombre"] if fila is not None else None
+        finally:
+            db.close()
+
     return jsonify({
         "usuario": {
             "id": session["usuario_id"],
             "nombre": session["nombre"],
-            "rol": session["rol"]
+            "rol": session["rol"],
+            "id_tienda": id_tienda,
+            "tienda": tienda_nombre
         }
     }), 200
 
