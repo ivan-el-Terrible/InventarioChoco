@@ -250,9 +250,12 @@ def registrar_venta():
                 )
             productos[id_producto] = producto
 
-        # 2) Cada linea con su precio: el de lista o el negociado por el
-        #    vendedor (NUNCA menor al precio de venta). El precio de venta
-        #    ya es CON FACTURA: sin factura se rebaja el 5% del precio.
+        # 2) Cada linea con su precio. El precio indicado por el vendedor
+        #    (si lo hay) es el PRECIO FINAL que se cobra, con pisos segun
+        #    la seleccion: con factura, nunca menor al precio de venta;
+        #    sin factura, nunca menor al precio de venta con la rebaja del
+        #    5%. Sin precio indicado se cobra la lista (con factura) o la
+        #    lista con la rebaja (sin factura).
         stocks = {}
         filas = []
         total = 0.0
@@ -263,22 +266,30 @@ def registrar_venta():
 
             if precio_pedido is None:
                 precio_base = precio_lista
-            elif precio_pedido < precio_lista:
-                raise ValueError(
-                    f"No se puede vender {producto['nombre']} por debajo "
-                    f"del precio de venta (${precio_lista:g}). "
-                    f"Precio indicado: ${precio_pedido:g}"
-                )
-            else:
+                if con_factura:
+                    precio = precio_lista
+                else:
+                    precio = round(precio_lista * 0.95, 2)
+            elif con_factura:
+                if precio_pedido < precio_lista:
+                    raise ValueError(
+                        f"No se puede vender {producto['nombre']} por debajo "
+                        f"del precio de venta (${precio_lista:g}). "
+                        f"Precio indicado: ${precio_pedido:g}"
+                    )
+                precio = precio_pedido
                 precio_base = precio_pedido
-
-            # Sin factura: 5% de rebaja sobre el precio (de lista o del
-            # ajustado por el vendedor, que siempre queda en ganancia).
-            # Con factura: el precio tal cual (ya lo incluye).
-            if con_factura:
-                precio = precio_base
             else:
-                precio = round(precio_base * 0.95, 2)
+                precio_minimo = round(precio_lista * 0.95, 2)
+                if precio_pedido < precio_minimo:
+                    raise ValueError(
+                        f"No se puede vender {producto['nombre']} por debajo "
+                        f"del precio sin factura (${precio_minimo:g}, lista "
+                        f"con la rebaja del 5%). "
+                        f"Precio indicado: ${precio_pedido:g}"
+                    )
+                precio = precio_pedido
+                precio_base = precio_pedido
 
             costo = float(producto['costo_promedio'] or 0)
             subtotal = round(cantidad * precio, 2)
