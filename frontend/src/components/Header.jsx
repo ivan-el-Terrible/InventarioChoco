@@ -209,7 +209,7 @@ export default function Header({ usuario, onMenu }) {
             {usuario.nombre}
           </p>
           <p className="text-xs capitalize text-slate-400">
-            {usuario.rol}
+            {usuario.rol}{usuario.tienda ? ` · ${usuario.tienda}` : ''}
           </p>
         </div>
 

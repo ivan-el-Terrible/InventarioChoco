@@ -16,7 +16,7 @@ import {
  * - El stock regresa al inventario, queda en la tabla ventas, en el kardex
  *   y el dashboard lo descuenta automáticamente.
  */
-export default function DevolucionPro() {
+export default function DevolucionPro({ usuario }) {
   const [ventas, setVentas] = useState([]);
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState('');
@@ -156,6 +156,11 @@ export default function DevolucionPro() {
             <p className="text-slate-200 text-xs">
               Busca la venta y devuelve productos: el stock regresa al inventario.
             </p>
+            {usuario?.tienda && (
+              <p className="mt-1 inline-flex items-center gap-1 rounded-md bg-slate-800 px-2 py-0.5 text-xs font-bold text-blue-300">
+                Tu tienda: {usuario.tienda}
+              </p>
+            )}
           </div>
           <div className="relative w-full sm:w-72">
             <Search className="absolute left-3 top-2.5 text-slate-400" size={18} />

@@ -50,6 +50,11 @@ export default function ListaProductos({ usuario }) {
   const [traspasoCantidad, setTraspasoCantidad] = useState('');
   const [guardandoTraspaso, setGuardandoTraspaso] = useState(false);
   const [errorTraspaso, setErrorTraspaso] = useState('');
+  // Modal "stock en las demás tiendas": clic en la insignia de stock de
+  // cada fila (la pastilla "0 unidades" roja o la verde). Solo consulta
+  // para todos los roles; el traspaso está en el botón ⇄ de Acciones.
+  const [modalPedir, setModalPedir] = useState(null);
+  const [errorPedir, setErrorPedir] = useState('');
   const [avisoExito, setAvisoExito] = useState('');
 
   // silencioso = true evita el parpadeo de "Cargando" en la auto-actualización.
@@ -399,6 +404,28 @@ export default function ListaProductos({ usuario }) {
     return () => clearTimeout(temporizador);
   }, [avisoExito]);
 
+  // El panel se abre con un clic en la INSIGNIA de stock de cada fila
+  // (el "0 unidades" rojo o el verde): muestra el stock en las demas
+  // tiendas, ordenadas de mayor a menor. Solo consulta: el traspaso se
+  // hace con el boton (⇄) de la columna Acciones.
+  const abrirPedir = async (p) => {
+    setErrorPedir('');
+    setModalPedir({ producto: p, tiendas: null, cargando: true });
+    try {
+      const respuesta = await fetch(`/productos/${p.id}/tiendas`, {
+        credentials: 'include'
+      });
+      const datos = await respuesta.json();
+      if (!respuesta.ok) {
+        throw new Error(datos.error || 'No se pudo cargar el stock por tienda.');
+      }
+      setModalPedir({ producto: p, tiendas: datos.tiendas || [], cargando: false });
+    } catch (error) {
+      setModalPedir({ producto: p, tiendas: null, cargando: false });
+      setErrorPedir(error.message);
+    }
+  };
+
   const textoBusqueda = busqueda.toLowerCase().trim();
   const productosFiltrados = productos.filter((p) => {
     const coincideBusqueda =
@@ -419,10 +446,16 @@ export default function ListaProductos({ usuario }) {
 
   // Nombre de la tienda que se está viendo (para impresión y Excel).
   const nombreTiendaActual = () => {
-    if (!esAdmin) return 'Mi tienda';
+    if (!esAdmin) return usuario?.tienda || 'Mi tienda';
     const t = tiendas.find((x) => String(x.id) === String(tiendaSeleccionada));
     return (t && t.nombre) || (tiendas[0] && tiendas[0].nombre) || 'Mi tienda';
   };
+
+  // Tienda "actual" para el panel de stock por tienda: la elegida por el
+  // admin o la asignada al vendedor (sus filas no se repiten en la lista).
+  const idTiendaVista = esAdmin
+    ? String(tiendaSeleccionada)
+    : String(usuario?.id_tienda ?? '');
 
   // Imprime la lista de productos (con todos los detalles) de la tienda actual.
   const imprimirLista = () => {
@@ -743,7 +776,7 @@ export default function ListaProductos({ usuario }) {
                 <tr
                   key={p.id}
                   onDoubleClick={() => irAEntradaStock(p)}
-                  title={esAdmin ? 'Doble clic para registrar una entrada de stock' : undefined}
+                  title={esAdmin ? 'Doble clic para registrar una entrada de stock · Clic en el stock: ver las demás tiendas' : undefined}
                   className={`border-t border-slate-700 hover:bg-slate-700/30 ${esAdmin ? 'cursor-pointer' : ''}`}
                 >
                   <td className="px-2 py-2 text-xs font-bold text-slate-400">{p.id}</td>
@@ -805,13 +838,20 @@ export default function ListaProductos({ usuario }) {
                     ${p.precio.toFixed(2)}
                   </td>
                   <td className="whitespace-nowrap px-2 py-2 text-center">
-                    <span className={`inline-flex rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
-                      esBajoStock
-                        ? 'bg-red-900 text-red-200'
-                        : 'bg-emerald-900 text-emerald-200'
-                    }`}>
+                    <button
+                      type="button"
+                      onClick={(e) => { e.stopPropagation(); abrirPedir(p); }}
+                      title={esAdmin
+                        ? 'Clic: ver en qué tiendas hay más stock y pedir traspasos'
+                        : 'Clic: ver el stock en las demás tiendas'}
+                      className={`inline-flex cursor-pointer rounded-full px-1.5 py-0.5 text-[10px] font-bold transition-all hover:brightness-125 ${
+                        esBajoStock
+                          ? 'bg-red-900 text-red-200'
+                          : 'bg-emerald-900 text-emerald-200'
+                      }`}
+                    >
                       {p.stock} unidades
-                    </span>
+                    </button>
                   </td>
                   {esAdmin && (
                     <td className="px-2 py-2">
@@ -1200,6 +1240,110 @@ export default function ListaProductos({ usuario }) {
                 {eliminando ? 'Eliminando...' : 'Eliminar definitivamente'}
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: stock del producto en las demás tiendas (clic en la
+          insignia de stock). Solo consulta para todos los roles: el
+          traspaso se hace con el botón ⇄ de la columna Acciones. */}
+      {modalPedir && (
+        <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4">
+          <div className="w-full max-w-md max-h-[90vh] overflow-y-auto rounded-2xl border border-slate-600 bg-[#25364B] p-6 shadow-2xl">
+            <h2 className="text-xl font-bold text-white mb-2">
+              Stock en las demás tiendas
+            </h2>
+            <p className="text-slate-200">
+              Producto: <strong>{modalPedir.producto.nombre}</strong>
+            </p>
+            <p className="text-sm text-slate-400 mb-4">
+              Tienda actual: <strong>{nombreTiendaActual()}</strong> · Stock actual:{' '}
+              <span className={`font-bold ${
+                modalPedir.producto.stock > 0 ? 'text-amber-300' : 'text-rose-300'
+              }`}>
+                {modalPedir.producto.stock}
+              </span>{' '}
+              unidades
+            </p>
+
+            {modalPedir.cargando && (
+              <p className="rounded-lg border border-slate-600 bg-[#0F172A] p-3 text-sm text-slate-300">
+                Cargando el stock de las demás tiendas...
+              </p>
+            )}
+
+            {!modalPedir.cargando && (
+              <>
+                <p className="mb-2 text-sm text-slate-300">
+                  Stock del producto en las demás tiendas:
+                </p>
+
+                <div className="space-y-2">
+                  {(modalPedir.tiendas || [])
+                    .filter((t) => String(t.id_tienda) !== idTiendaVista)
+                    .sort((a, b) => Number(b.stock) - Number(a.stock))
+                    .map((t) => {
+                      const tieneStock = Number(t.stock) > 0;
+                      return (
+                        <div
+                          key={t.id_tienda}
+                          className="flex w-full items-center justify-between rounded-lg border border-slate-700 p-3"
+                        >
+                          <span className="font-semibold">{t.nombre}</span>
+                          <span className={tieneStock ? 'font-bold text-slate-100' : 'text-slate-400'}>
+                            {Number(t.stock)} en stock
+                          </span>
+                        </div>
+                      );
+                    })}
+                </div>
+
+                {Array.isArray(modalPedir.tiendas)
+                  && !errorPedir
+                  && modalPedir.tiendas.filter(
+                    (t) => String(t.id_tienda) !== idTiendaVista
+                  ).length === 0 && (
+                  <p className="rounded-lg border border-slate-600 bg-[#0F172A] p-3 text-sm text-slate-400">
+                    No hay otras tiendas registradas.
+                  </p>
+                )}
+
+                {Array.isArray(modalPedir.tiendas)
+                  && !errorPedir
+                  && modalPedir.tiendas.some(
+                    (t) => String(t.id_tienda) !== idTiendaVista
+                  ) && !modalPedir.tiendas.some(
+                    (t) => String(t.id_tienda) !== idTiendaVista && Number(t.stock) > 0
+                  ) && (
+                  <p className="mt-2 rounded-lg border border-slate-600 bg-[#0F172A] p-3 text-sm text-slate-400">
+                    Ninguna de las demás tiendas tiene existencias de este producto.
+                    {esAdmin
+                      && ' Para reponer, registra una entrada de stock con doble clic en el producto.'}
+                  </p>
+                )}
+
+                {errorPedir && (
+                  <p className="mt-3 rounded-lg border border-rose-800 bg-rose-950 p-3 text-sm text-rose-200">
+                    {errorPedir}
+                  </p>
+                )}
+
+                <div className="mt-5 flex flex-wrap items-center justify-end gap-3 border-t border-slate-600 pt-4">
+                  <p className="mr-auto text-xs text-slate-400">
+                    {esAdmin
+                      ? 'Para mover unidades entre tiendas usa el traspaso (⇄) en la columna Acciones.'
+                      : 'Solo consulta: llama a la otra tienda o envía al cliente allá.'}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setModalPedir(null)}
+                    className="rounded-lg bg-slate-600 px-4 py-2 text-white hover:bg-slate-500"
+                  >
+                    Cerrar
+                  </button>
+                </div>
+              </>
+            )}
           </div>
         </div>
       )}
