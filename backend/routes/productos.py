@@ -596,6 +596,24 @@ def registrar_entrada(id_producto):
             costo_promedio_nuevo
         ))
 
+        # Costo compartido entre tiendas: si la entrada se registro en la
+        # TIENDA PRINCIPAL, el nuevo costo (promedio y ultimo) se refleja
+        # en las demas tiendas. Todos los productos se compran al mismo
+        # proveedor, asi cada sucursal valua su stock y su ganancia con
+        # el costo real de la compra. Las EXISTENCIAS de las otras
+        # tiendas no se tocan, solo su costo.
+        principal = db.execute(
+            "SELECT id FROM tiendas WHERE activo = 1 ORDER BY id LIMIT 1"
+        ).fetchone()
+        if principal is not None and int(principal["id"]) == int(id_tienda):
+            db.execute(f"""
+                UPDATE inventario
+                SET costo_promedio = ?,
+                    precio_compra = ?,
+                    actualizado_en = {HORA_BOLIVIA}
+                WHERE id_producto = ? AND id_tienda <> ?
+            """, (costo_promedio_nuevo, costo_unitario, id_producto, id_tienda))
+
         db.commit()
 
         return jsonify({

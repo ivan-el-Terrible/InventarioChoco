@@ -341,6 +341,9 @@ def _es_error_deconexion(error):
         'connect', 'conexión', 'conexion', 'broken pipe', 'socket',
         'unreachable', 'reset by peer', 'stream error', 'host remoto',
         'os error', 'closed before message',
+        # Turso invalida los streams Hrana que quedaron inactivos: la
+        # conexion cacheada muere y hay que reconectar y reintentar.
+        'stream not found', 'api error', 'unavailable',
     )
     return any(marca in texto for marca in marcas)
 

@@ -11,7 +11,10 @@ export default defineConfig({
     // mostraba "Verifica que Flask este ejecutandose" aunque el backend
     // estuviera corriendo en 127.0.0.1:5000.
     proxy: {
-      '^/(configuracion|sesion|login|logout|productos|tiendas|ventas|devoluciones|kardex|dashboard|gastos|usuarios|mantenimiento|api)(/|$)': {
+      // OJO: ([/?]|$) permite que la ruta traiga query directo despues
+      // del prefijo (p. ej. /productos?id_tienda=2); si no, el pedido no
+      // llegaba a Flask y Vite devolvia su index.html.
+      '^/(configuracion|sesion|login|logout|productos|tiendas|ventas|devoluciones|kardex|dashboard|gastos|usuarios|mantenimiento|api)([/?]|$)': {
         target: 'http://127.0.0.1:5000',
         changeOrigin: true,
         // Navegacion o recarga de pagina (F5): Vite sigue sirviendo SU
