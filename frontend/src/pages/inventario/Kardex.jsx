@@ -400,10 +400,13 @@ function KardexGeneral() {
   );
 }
 
-function KardexIndividual({ producto, onClose }) {
-  const { movimientos, cargando, error } = useMovimientos(
-    `${API}/kardex/producto/${producto.id}`
-  );
+function KardexIndividual({ producto, idTienda, tiendaNombre, onClose }) {
+  // Kardex del producto en la tienda elegida por el admin (si no llega,
+  // el backend usa la de la sesion).
+  const url = idTienda
+    ? `${API}/kardex/producto/${producto.id}?id_tienda=${encodeURIComponent(idTienda)}`
+    : `${API}/kardex/producto/${producto.id}`;
+  const { movimientos, cargando, error } = useMovimientos(url);
   return (
     <div className="fixed inset-0 bg-slate-900/70 backdrop-blur-sm flex items-center justify-center p-4 z-50">
       <div className="bg-[#1E293B] rounded-2xl shadow-xl w-full max-w-5xl max-h-[90vh] flex flex-col overflow-hidden border border-slate-600">
@@ -422,6 +425,10 @@ function KardexIndividual({ producto, onClose }) {
         </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 p-4 bg-[#0F172A] border-b border-slate-700 text-sm">
+          <div>
+            <p className="text-slate-400 text-xs">Tienda:</p>
+            <p className="text-lg font-bold text-slate-100">{tiendaNombre || '—'}</p>
+          </div>
           <div>
             <p className="text-slate-400 text-xs">Stock Actual:</p>
             <p className="text-lg font-bold text-slate-100">{producto.stock} Unidades</p>
@@ -490,7 +497,14 @@ function KardexIndividual({ producto, onClose }) {
   );
 }
 
-export default function Kardex({ producto, onClose }) {
+export default function Kardex({ producto, idTienda, tiendaNombre, onClose }) {
   if (!producto) return <KardexGeneral />;
-  return <KardexIndividual producto={producto} onClose={onClose} />;
+  return (
+    <KardexIndividual
+      producto={producto}
+      idTienda={idTienda}
+      tiendaNombre={tiendaNombre}
+      onClose={onClose}
+    />
+  );
 }

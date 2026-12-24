@@ -1155,10 +1155,12 @@ export default function ListaProductos({ usuario }) {
         </div>
       )}
 
-      {/* Modal: Kardex por producto */}
+      {/* Modal: Kardex por producto (de la tienda que se está viendo) */}
       {esAdmin && productoSeleccionadoKardex && (
         <Kardex
           producto={productoSeleccionadoKardex}
+          idTienda={tiendaSeleccionada}
+          tiendaNombre={nombreTiendaActual()}
           onClose={() => setProductoSeleccionadoKardex(null)}
         />
       )}
